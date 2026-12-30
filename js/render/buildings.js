@@ -1,0 +1,550 @@
+import * as THREE from "three";
+import { BUILDING_LOCATIONS, getIslandHeight } from "./island.js";
+
+// Shared Greek architectural materials
+const MAT = {
+  marble: new THREE.MeshStandardMaterial({ color: 0xf4eee0, roughness: 0.78 }),
+  marbleShade: new THREE.MeshStandardMaterial({ color: 0xe3d8c3, roughness: 0.84 }),
+  stone: new THREE.MeshStandardMaterial({ color: 0xb7aa95, roughness: 0.92 }),
+  terracotta: new THREE.MeshStandardMaterial({ color: 0xc25433, roughness: 0.82 }),
+  terracottaDark: new THREE.MeshStandardMaterial({ color: 0x9c3f24, roughness: 0.86 }),
+  wood: new THREE.MeshStandardMaterial({ color: 0x7c5433, roughness: 0.9 }),
+  woodLight: new THREE.MeshStandardMaterial({ color: 0xa47449, roughness: 0.88 }),
+  gold: new THREE.MeshStandardMaterial({ color: 0xe2b64d, roughness: 0.35, metalness: 0.65 }),
+  crimson: new THREE.MeshStandardMaterial({ color: 0xa82626, roughness: 0.8 }),
+  canvas: new THREE.MeshStandardMaterial({ color: 0xece3ce, roughness: 0.92 }),
+  bronze: new THREE.MeshStandardMaterial({ color: 0xb5863c, roughness: 0.45, metalness: 0.55 }),
+  scaffold: new THREE.MeshStandardMaterial({ color: 0x8e643a, roughness: 0.92 }),
+};
+
+function createPediment(width, height, depth, material = MAT.marble) {
+  const shape = new THREE.Shape();
+  shape.moveTo(-width / 2, 0);
+  shape.lineTo(width / 2, 0);
+  shape.lineTo(0, height);
+  shape.closePath();
+  const geo = new THREE.ExtrudeGeometry(shape, { depth, bevelEnabled: false });
+  geo.translate(0, 0, -depth / 2);
+  const mesh = new THREE.Mesh(geo, material);
+  mesh.castShadow = true;
+  mesh.receiveShadow = true;
+  return mesh;
+}
+
+function createGableRoof(width, height, length, material = MAT.terracotta) {
+  const shape = new THREE.Shape();
+  shape.moveTo(-width / 2, 0);
+  shape.lineTo(width / 2, 0);
+  shape.lineTo(0, height);
+  shape.closePath();
+  const geo = new THREE.ExtrudeGeometry(shape, { depth: length, bevelEnabled: false });
+  geo.translate(0, 0, -length / 2);
+  const mesh = new THREE.Mesh(geo, material);
+  mesh.castShadow = true;
+  mesh.receiveShadow = true;
+  return mesh;
+}
+
+function addColumn(parent, x, y, z, height = 2.0, radius = 0.14) {
+  const col = new THREE.Mesh(new THREE.CylinderGeometry(radius * 0.9, radius, height, 8), MAT.marble);
+  col.position.set(x, y + height / 2, z);
+  col.castShadow = true;
+  col.receiveShadow = true;
+  const cap = new THREE.Mesh(new THREE.BoxGeometry(radius * 2.5, 0.14, radius * 2.5), MAT.marbleShade);
+  cap.position.set(x, y + height + 0.05, z);
+  parent.add(col, cap);
+}
+
+function buildSenate(level) {
+  const g = new THREE.Group();
+  const scaleBonus = 1 + Math.min(level - 1, 8) * 0.035;
+
+  // Stepped marble stylobate
+  const step1 = new THREE.Mesh(new THREE.BoxGeometry(5.6, 0.35, 4.4), MAT.marbleShade);
+  step1.position.y = 0.175;
+  step1.receiveShadow = true;
+  step1.castShadow = true;
+  const step2 = new THREE.Mesh(new THREE.BoxGeometry(5.0, 0.3, 3.8), MAT.marble);
+  step2.position.y = 0.5;
+  step2.receiveShadow = true;
+  g.add(step1, step2);
+
+  // Main marble hall
+  const hall = new THREE.Mesh(new THREE.BoxGeometry(3.8, 2.2, 2.6), MAT.marble);
+  hall.position.set(0, 1.75, -0.2);
+  hall.castShadow = true;
+  hall.receiveShadow = true;
+  g.add(hall);
+
+  // Six Doric front columns
+  for (let i = 0; i < 6; i++) {
+    const cx = -2.1 + (i / 5) * 4.2;
+    addColumn(g, cx, 0.65, 1.55, 2.15, 0.14);
+  }
+
+  // Entablature + terracotta gable roof + marble pediment
+  const beam = new THREE.Mesh(new THREE.BoxGeometry(4.8, 0.28, 3.6), MAT.marbleShade);
+  beam.position.set(0, 2.95, 0);
+  beam.castShadow = true;
+  g.add(beam);
+
+  const roof = createGableRoof(5.1, 1.35, 3.9, MAT.terracotta);
+  roof.position.set(0, 3.08, 0);
+  g.add(roof);
+
+  const ped = createPediment(4.7, 1.15, 0.16, MAT.marble);
+  ped.position.set(0, 3.08, 1.92);
+  g.add(ped);
+
+  // Gilded Senate crest
+  const emblem = new THREE.Mesh(new THREE.OctahedronGeometry(0.26, 0), MAT.gold);
+  emblem.position.set(0, 3.6, 2.04);
+  g.add(emblem);
+
+  // Flanking bronze braziers
+  for (const sx of [-2.4, 2.4]) {
+    const stand = new THREE.Mesh(new THREE.CylinderGeometry(0.16, 0.22, 0.7, 6), MAT.bronze);
+    stand.position.set(sx, 0.65, 2.0);
+    g.add(stand);
+  }
+
+  g.scale.setScalar(scaleBonus);
+  return g;
+}
+
+function buildTemple(level) {
+  const g = new THREE.Group();
+  const scaleBonus = 1 + Math.min(level - 1, 8) * 0.03;
+
+  const base1 = new THREE.Mesh(new THREE.BoxGeometry(4.6, 0.35, 5.4), MAT.marbleShade);
+  base1.position.y = 0.175;
+  base1.receiveShadow = true;
+  const base2 = new THREE.Mesh(new THREE.BoxGeometry(4.0, 0.3, 4.8), MAT.marble);
+  base2.position.y = 0.5;
+  base2.receiveShadow = true;
+  g.add(base1, base2);
+
+  // Inner cella
+  const cella = new THREE.Mesh(new THREE.BoxGeometry(2.3, 2.25, 3.1), MAT.marbleShade);
+  cella.position.set(0, 1.78, 0);
+  cella.castShadow = true;
+  g.add(cella);
+
+  // Perimeter colonnade (Parthenon-style)
+  for (let i = 0; i < 4; i++) {
+    const cx = -1.55 + (i / 3) * 3.1;
+    addColumn(g, cx, 0.65, 2.0, 2.25, 0.13);
+    addColumn(g, cx, 0.65, -2.0, 2.25, 0.13);
+  }
+  for (const cz of [-0.7, 0.7]) {
+    addColumn(g, -1.55, 0.65, cz, 2.25, 0.13);
+    addColumn(g, 1.55, 0.65, cz, 2.25, 0.13);
+  }
+
+  const roof = createGableRoof(4.3, 1.25, 4.9, MAT.terracotta);
+  roof.position.set(0, 3.05, 0);
+  g.add(roof);
+
+  const ped = createPediment(3.9, 1.05, 0.18, MAT.marble);
+  ped.position.set(0, 3.05, 2.42);
+  g.add(ped);
+
+  // Golden Olympian flame/statue accent
+  const statue = new THREE.Mesh(new THREE.ConeGeometry(0.28, 0.85, 6), MAT.gold);
+  statue.position.set(0, 1.2, 2.55);
+  g.add(statue);
+
+  g.scale.setScalar(scaleBonus);
+  return g;
+}
+
+function buildTimberCamp(level) {
+  const g = new THREE.Group();
+
+  // Wooden lodge
+  const lodge = new THREE.Mesh(new THREE.BoxGeometry(3.2, 1.65, 2.4), MAT.wood);
+  lodge.position.set(-0.3, 0.825, -0.3);
+  lodge.castShadow = true;
+  lodge.receiveShadow = true;
+  g.add(lodge);
+
+  const roof = createGableRoof(3.7, 1.05, 2.8, MAT.terracottaDark);
+  roof.position.set(-0.3, 1.65, -0.3);
+  g.add(roof);
+
+  // Stacked log piles
+  const logGeo = new THREE.CylinderGeometry(0.16, 0.16, 2.1, 7);
+  logGeo.rotateZ(Math.PI / 2);
+  const pileOffsets = [
+    [1.6, 0.18, 0.7], [1.6, 0.18, 1.05], [1.6, 0.18, 1.4],
+    [1.6, 0.45, 0.88], [1.6, 0.45, 1.22],
+    [1.6, 0.72, 1.05],
+  ];
+  for (const [lx, ly, lz] of pileOffsets) {
+    const log = new THREE.Mesh(logGeo, MAT.woodLight);
+    log.position.set(lx, ly, lz);
+    log.castShadow = true;
+    g.add(log);
+  }
+
+  // Chopping stump
+  const stump = new THREE.Mesh(new THREE.CylinderGeometry(0.32, 0.38, 0.55, 8), MAT.woodLight);
+  stump.position.set(-1.7, 0.275, 1.3);
+  stump.castShadow = true;
+  g.add(stump);
+
+  if (level >= 2) {
+    const awning = new THREE.Mesh(new THREE.BoxGeometry(2.2, 0.12, 1.4), MAT.terracotta);
+    awning.position.set(1.5, 1.35, -0.4);
+    awning.rotation.z = -0.2;
+    g.add(awning);
+  }
+
+  return g;
+}
+
+function buildQuarry(level) {
+  const g = new THREE.Group();
+
+  // Carved terraced stone steps
+  const tier1 = new THREE.Mesh(new THREE.BoxGeometry(4.4, 0.7, 3.4), MAT.stone);
+  tier1.position.set(0, 0.35, -0.3);
+  tier1.castShadow = true;
+  tier1.receiveShadow = true;
+  const tier2 = new THREE.Mesh(new THREE.BoxGeometry(3.4, 1.1, 2.0), MAT.marbleShade);
+  tier2.position.set(-0.3, 1.2, -1.0);
+  tier2.castShadow = true;
+  g.add(tier1, tier2);
+
+  // Wooden quarry crane
+  const mast = new THREE.Mesh(new THREE.CylinderGeometry(0.12, 0.15, 3.4, 6), MAT.wood);
+  mast.position.set(1.3, 1.7, 0.3);
+  mast.castShadow = true;
+  const boom = new THREE.Mesh(new THREE.BoxGeometry(2.3, 0.14, 0.14), MAT.woodLight);
+  boom.position.set(0.45, 3.1, 0.3);
+  boom.rotation.z = 0.25;
+  boom.castShadow = true;
+  const hangingBlock = new THREE.Mesh(new THREE.BoxGeometry(0.75, 0.65, 0.65), MAT.marble);
+  hangingBlock.position.set(-0.45, 2.2, 0.3);
+  hangingBlock.castShadow = true;
+  g.add(mast, boom, hangingBlock);
+
+  // Cut marble slabs
+  for (let i = 0; i < 2 + Math.min(level, 3); i++) {
+    const slab = new THREE.Mesh(new THREE.BoxGeometry(0.85, 0.48, 0.65), MAT.marble);
+    slab.position.set(-1.4 + i * 0.65, 0.24 + (i % 2) * 0.42, 1.55);
+    slab.castShadow = true;
+    g.add(slab);
+  }
+
+  return g;
+}
+
+function buildFarm(level) {
+  const g = new THREE.Group();
+
+  // Greek stone farmhouse
+  const house = new THREE.Mesh(new THREE.BoxGeometry(3.3, 1.85, 2.5), MAT.marbleShade);
+  house.position.set(-0.6, 0.925, -0.3);
+  house.castShadow = true;
+  house.receiveShadow = true;
+  const roof = createGableRoof(3.7, 1.0, 2.8, MAT.terracotta);
+  roof.position.set(-0.6, 1.85, -0.3);
+  g.add(house, roof);
+
+  // Cylindrical grain silo
+  const silo = new THREE.Mesh(new THREE.CylinderGeometry(0.85, 0.92, 2.4, 10), MAT.stone);
+  silo.position.set(1.75, 1.2, -0.4);
+  silo.castShadow = true;
+  const siloCap = new THREE.Mesh(new THREE.ConeGeometry(0.98, 0.85, 10), MAT.terracottaDark);
+  siloCap.position.set(1.75, 2.8, -0.4);
+  siloCap.castShadow = true;
+  g.add(silo, siloCap);
+
+  // Haystacks
+  const matHay = new THREE.MeshStandardMaterial({ color: 0xdfb751, roughness: 0.95 });
+  for (const [hx, hz] of [[-1.6, 1.5], [-0.5, 1.75]]) {
+    const hay = new THREE.Mesh(new THREE.CylinderGeometry(0.45, 0.55, 0.75, 8), matHay);
+    hay.position.set(hx, 0.375, hz);
+    hay.castShadow = true;
+    g.add(hay);
+  }
+
+  if (level >= 2) {
+    // Stone water well
+    const well = new THREE.Mesh(new THREE.CylinderGeometry(0.45, 0.48, 0.6, 8), MAT.stone);
+    well.position.set(1.2, 0.3, 1.35);
+    g.add(well);
+  }
+
+  return g;
+}
+
+function buildBarracks(level) {
+  const g = new THREE.Group();
+
+  // Stone foundation platform (always visible even at level 0)
+  const pad = new THREE.Mesh(new THREE.BoxGeometry(4.4, 0.28, 3.8), MAT.stone);
+  pad.position.y = 0.14;
+  pad.receiveShadow = true;
+  g.add(pad);
+
+  if (level === 0) {
+    // Level 0: Military encampment / construction site ready to be built
+    const tent = new THREE.Mesh(new THREE.ConeGeometry(1.15, 1.65, 4), MAT.canvas);
+    tent.rotation.y = Math.PI / 4;
+    tent.position.set(-0.7, 1.05, -0.3);
+    tent.castShadow = true;
+    g.add(tent);
+
+    const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.05, 2.3, 6), MAT.wood);
+    pole.position.set(1.3, 1.15, 0.5);
+    const flag = new THREE.Mesh(new THREE.BoxGeometry(0.85, 0.48, 0.05), MAT.crimson);
+    flag.position.set(1.72, 1.95, 0.5);
+    g.add(pole, flag);
+
+    // Shield rack
+    for (let i = 0; i < 3; i++) {
+      const shield = new THREE.Mesh(new THREE.CylinderGeometry(0.28, 0.28, 0.07, 10), MAT.bronze);
+      shield.rotation.x = Math.PI / 2;
+      shield.position.set(-1.3 + i * 0.6, 0.55, 1.35);
+      g.add(shield);
+    }
+    return g;
+  }
+
+  // Level 1+: Fortified Greek Barracks
+  const hall = new THREE.Mesh(new THREE.BoxGeometry(3.6, 1.9, 2.2), MAT.marbleShade);
+  hall.position.set(0, 1.2, -0.5);
+  hall.castShadow = true;
+  hall.receiveShadow = true;
+  const roof = createGableRoof(4.0, 1.0, 2.5, MAT.terracotta);
+  roof.position.set(0, 2.15, -0.5);
+  g.add(hall, roof);
+
+  // Courtyard parapet walls & corner towers
+  for (const sx of [-1.85, 1.85]) {
+    const tower = new THREE.Mesh(new THREE.BoxGeometry(0.85, 2.5, 0.85), MAT.stone);
+    tower.position.set(sx, 1.35, 1.3);
+    tower.castShadow = true;
+    const banner = new THREE.Mesh(new THREE.BoxGeometry(0.45, 0.9, 0.06), MAT.crimson);
+    banner.position.set(sx, 1.8, 1.76);
+    g.add(tower, banner);
+  }
+
+  // Bronze hoplite shields mounted on facade
+  for (const sx of [-0.9, 0, 0.9]) {
+    const shield = new THREE.Mesh(new THREE.CylinderGeometry(0.28, 0.28, 0.08, 12), MAT.bronze);
+    shield.rotation.x = Math.PI / 2;
+    shield.position.set(sx, 1.45, 0.65);
+    g.add(shield);
+  }
+
+  return g;
+}
+
+function buildHarbor(level) {
+  const g = new THREE.Group();
+
+  // Stone quay extending out into the cove
+  const quay = new THREE.Mesh(new THREE.BoxGeometry(5.2, 0.75, 2.4), MAT.stone);
+  quay.position.set(0, 0.35, 0);
+  quay.castShadow = true;
+  quay.receiveShadow = true;
+  g.add(quay);
+
+  // Wooden pier extending further over the water
+  const pier = new THREE.Mesh(new THREE.BoxGeometry(2.1, 0.24, 4.4), MAT.woodLight);
+  pier.position.set(-1.1, 0.58, 3.0);
+  pier.castShadow = true;
+  pier.receiveShadow = true;
+  g.add(pier);
+
+  for (const pz of [1.8, 3.3, 4.8]) {
+    for (const px of [-1.9, -0.3]) {
+      const piling = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.12, 1.3, 6), MAT.wood);
+      piling.position.set(px, 0.0, pz);
+      g.add(piling);
+    }
+  }
+
+  // Harbor boathouse / trade warehouse
+  const warehouse = new THREE.Mesh(new THREE.BoxGeometry(2.8, 1.55, 1.8), MAT.marbleShade);
+  warehouse.position.set(1.0, 1.45, -0.2);
+  warehouse.castShadow = true;
+  const roof = createGableRoof(3.2, 0.85, 2.1, MAT.terracotta);
+  roof.position.set(1.0, 2.22, -0.2);
+  g.add(warehouse, roof);
+
+  // Moored Greek galley / merchant boat (gently animated in update)
+  const boat = new THREE.Group();
+  boat.name = "harborBoat";
+  const hull = new THREE.Mesh(new THREE.BoxGeometry(1.1, 0.45, 2.9), MAT.wood);
+  hull.position.y = 0.2;
+  hull.castShadow = true;
+  const prow = new THREE.Mesh(new THREE.ConeGeometry(0.55, 1.0, 4), MAT.wood);
+  prow.rotation.x = Math.PI / 2;
+  prow.position.set(0, 0.28, 1.85);
+  const mast = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.08, 2.1, 6), MAT.woodLight);
+  mast.position.set(0, 1.25, 0.1);
+  const sail = new THREE.Mesh(new THREE.BoxGeometry(1.45, 1.05, 0.06), MAT.canvas);
+  sail.position.set(0, 1.45, 0.18);
+  const stripe = new THREE.Mesh(new THREE.BoxGeometry(1.46, 0.22, 0.08), MAT.crimson);
+  stripe.position.set(0, 1.45, 0.18);
+  boat.add(hull, prow, mast, sail, stripe);
+  boat.position.set(1.35, 0.05, 3.2);
+  boat.rotation.y = 0.25;
+  g.add(boat);
+
+  if (level >= 2) {
+    // Small marble lighthouse beacon on pier tip
+    const beacon = new THREE.Mesh(new THREE.CylinderGeometry(0.28, 0.36, 1.4, 8), MAT.marble);
+    beacon.position.set(-1.1, 1.35, 4.9);
+    const flame = new THREE.Mesh(new THREE.OctahedronGeometry(0.22, 0), MAT.gold);
+    flame.position.set(-1.1, 2.2, 4.9);
+    g.add(beacon, flame);
+  }
+
+  return g;
+}
+
+const BUILDERS = {
+  senate: buildSenate,
+  temple: buildTemple,
+  timber: buildTimberCamp,
+  quarry: buildQuarry,
+  farm: buildFarm,
+  barracks: buildBarracks,
+  harbor: buildHarbor,
+};
+
+function createScaffolding() {
+  const g = new THREE.Group();
+  const postGeo = new THREE.CylinderGeometry(0.06, 0.06, 3.2, 5);
+  for (const [x, z] of [[-2.3, -1.9], [2.3, -1.9], [-2.3, 1.9], [2.3, 1.9]]) {
+    const post = new THREE.Mesh(postGeo, MAT.scaffold);
+    post.position.set(x, 1.6, z);
+    g.add(post);
+  }
+  const plank = new THREE.Mesh(new THREE.BoxGeometry(4.8, 0.1, 0.45), MAT.woodLight);
+  plank.position.set(0, 2.1, 1.9);
+  g.add(plank);
+  return g;
+}
+
+/**
+ * Manages all 3D building meshes, raycast hit targets, selection ring, and level sync.
+ */
+export function createBuildingsManager(scene) {
+  const root = new THREE.Group();
+  root.name = "buildings";
+  scene.add(root);
+
+  const slots = {};
+  const interactiveMeshes = [];
+
+  // Ground selection highlight ring
+  const ringGeo = new THREE.RingGeometry(2.7, 3.25, 32);
+  ringGeo.rotateX(-Math.PI / 2);
+  const ringMat = new THREE.MeshBasicMaterial({
+    color: 0xf4cb66,
+    transparent: true,
+    opacity: 0.85,
+    side: THREE.DoubleSide,
+  });
+  const selectionRing = new THREE.Mesh(ringGeo, ringMat);
+  selectionRing.visible = false;
+  scene.add(selectionRing);
+
+  function rebuildSlot(id, level, isUpgrading) {
+    let slot = slots[id];
+    const loc = BUILDING_LOCATIONS[id];
+    const y = loc.waterLevel ? 0.05 : getIslandHeight(loc.x, loc.z) - 0.06;
+
+    if (!slot) {
+      const container = new THREE.Group();
+      container.position.set(loc.x, y, loc.z);
+      container.rotation.y = loc.rotY;
+      container.userData.buildingId = id;
+      root.add(container);
+
+      // Generous invisible tap hitbox for mobile fingers
+      const hitMesh = new THREE.Mesh(
+        new THREE.BoxGeometry(5.8, 4.5, 5.4),
+        new THREE.MeshBasicMaterial({ visible: false })
+      );
+      hitMesh.position.y = 2.0;
+      hitMesh.userData.buildingId = id;
+      container.add(hitMesh);
+      interactiveMeshes.push(hitMesh);
+
+      slot = { id, container, meshGroup: null, scaffold: null, level: -1, isUpgrading: false };
+      slots[id] = slot;
+    }
+
+    if (slot.level !== level) {
+      if (slot.meshGroup) slot.container.remove(slot.meshGroup);
+      const built = BUILDERS[id](level);
+      built.traverse((obj) => {
+        if (obj.isMesh) obj.userData.buildingId = id;
+      });
+      slot.container.add(built);
+      slot.meshGroup = built;
+      slot.level = level;
+    }
+
+    if (slot.isUpgrading !== isUpgrading) {
+      if (slot.scaffold) {
+        slot.container.remove(slot.scaffold);
+        slot.scaffold = null;
+      }
+      if (isUpgrading) {
+        slot.scaffold = createScaffolding();
+        slot.container.add(slot.scaffold);
+      }
+      slot.isUpgrading = isUpgrading;
+    }
+  }
+
+  function sync(state) {
+    const upgradingIds = new Set(state.buildQueue.map((q) => q.buildingId));
+    for (const id of Object.keys(BUILDING_LOCATIONS)) {
+      const lvl = state.buildings[id]?.level ?? 0;
+      rebuildSlot(id, lvl, upgradingIds.has(id));
+    }
+  }
+
+  function setSelected(buildingId) {
+    if (!buildingId || !slots[buildingId]) {
+      selectionRing.visible = false;
+      return;
+    }
+    const pos = slots[buildingId].container.position;
+    selectionRing.position.set(pos.x, pos.y + 0.14, pos.z);
+    selectionRing.visible = true;
+  }
+
+  function update(elapsedSec) {
+    // Gentle harbor boat bobbing
+    const harbor = slots.harbor?.meshGroup;
+    if (harbor) {
+      const boat = harbor.getObjectByName("harborBoat");
+      if (boat) {
+        boat.position.y = 0.05 + Math.sin(elapsedSec * 2.1) * 0.09;
+        boat.rotation.z = Math.sin(elapsedSec * 1.7) * 0.05;
+      }
+    }
+    if (selectionRing.visible) {
+      const s = 1 + Math.sin(elapsedSec * 4.0) * 0.045;
+      selectionRing.scale.set(s, 1, s);
+    }
+  }
+
+  return {
+    sync,
+    setSelected,
+    update,
+    getInteractiveMeshes: () => interactiveMeshes,
+    getBuildingPosition: (id) => slots[id]?.container.position ?? null,
+  };
+}

@@ -1,0 +1,159 @@
+import * as THREE from "three";
+import { createGameStore } from "./game/state.js";
+import { BUILDING_DEFS } from "./game/production.js";
+import { createIslandScene } from "./render/island.js";
+import { createBuildingsManager } from "./render/buildings.js";
+import { createNPCsManager } from "./render/npcs.js";
+import { createCameraController } from "./controls/camera.js";
+import { createHud } from "./ui/hud.js";
+import { createSenateUI } from "./ui/senate.js";
+
+function boot() {
+  const canvas = document.getElementById("game-canvas");
+
+  // 1. Pure game state store (persisted to localStorage)
+  const store = createGameStore();
+
+  // 2. Three.js renderer (mobile-friendly capped pixel ratio, soft shadows)
+  const renderer = new THREE.WebGLRenderer({
+    canvas,
+    antialias: true,
+    powerPreference: "high-performance",
+  });
+  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+  renderer.setSize(window.innerWidth, window.innerHeight);
+  renderer.shadowMap.enabled = true;
+  renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+  renderer.toneMapping = THREE.ACESFilmicToneMapping;
+  renderer.toneMappingExposure = 1.08;
+
+  // 3. Scene & Camera
+  const scene = new THREE.Scene();
+  const camera = new THREE.PerspectiveCamera(
+    46,
+    window.innerWidth / window.innerHeight,
+    0.5,
+    320
+  );
+
+  // 4. World renderers
+  const island = createIslandScene(scene);
+  const buildings = createBuildingsManager(scene);
+  const npcs = createNPCsManager(scene);
+
+  // 5. UI (menu hidden by default; opens on building tap)
+  let senateUI = null;
+  const hud = createHud(store, {
+    onOpenSenate: () => {
+      buildings.setSelected("senate");
+      senateUI.openSenate();
+    },
+  });
+
+  senateUI = createSenateUI(store, {
+    onClose: () => buildings.setSelected(null),
+    showToast: hud.showToast,
+  });
+
+  // 6. Raycasting for building tap selection
+  const raycaster = new THREE.Raycaster();
+  const ndc = new THREE.Vector2();
+
+  function handleCanvasTap(clientX, clientY) {
+    if (senateUI.isOpen()) return;
+    const rect = canvas.getBoundingClientRect();
+    ndc.x = ((clientX - rect.left) / rect.width) * 2 - 1;
+    ndc.y = -((clientY - rect.top) / rect.height) * 2 + 1;
+
+    raycaster.setFromCamera(ndc, camera);
+    const hits = raycaster.intersectObjects(buildings.getInteractiveMeshes(), false);
+    if (hits.length > 0) {
+      const buildingId = hits[0].object.userData.buildingId;
+      if (buildingId) {
+        buildings.setSelected(buildingId);
+        senateUI.openBuilding(buildingId);
+      }
+    } else {
+      buildings.setSelected(null);
+    }
+  }
+
+  // 7. Mobile-first touch & mouse camera controls
+  const cameraCtrl = createCameraController(camera, canvas, {
+    onTap: handleCanvasTap,
+  });
+
+  // Sync initial visuals & HUD from state
+  const initialState = store.getState();
+  buildings.sync(initialState);
+  npcs.sync(initialState);
+  hud.render(initialState);
+
+  // React to state milestones (completed upgrades, quest unlocks, actions)
+  store.subscribe((state, event) => {
+    buildings.sync(state);
+    npcs.sync(state);
+    if (event.type === "milestone") {
+      for (const done of event.completedBuilds || []) {
+        const def = BUILDING_DEFS[done.buildingId];
+        hud.showToast(`${def.icon} ${def.name} reached Level ${done.targetLevel}!`);
+      }
+      if (event.questUnlocked) {
+        hud.showToast("✨ Quest complete! Tap the quest card to claim.");
+      }
+    }
+    hud.render(state);
+    if (senateUI.isOpen()) {
+      senateUI.render(state);
+    }
+  });
+
+  // Resize handling
+  window.addEventListener("resize", () => {
+    camera.aspect = window.innerWidth / window.innerHeight;
+    camera.updateProjectionMatrix();
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+    renderer.setSize(window.innerWidth, window.innerHeight);
+  });
+
+  // Expose lightweight debug hook for automated testing / multiplayer inspection
+  window.__CROTOPIA__ = {
+    store,
+    openBuilding: (id) => {
+      buildings.setSelected(id);
+      senateUI.openBuilding(id);
+    },
+    openSenate: () => {
+      buildings.setSelected("senate");
+      senateUI.openSenate();
+    },
+    closePopup: () => senateUI.close(),
+  };
+
+  // 8. Main animation & simulation loop
+  const clock = new THREE.Clock();
+  let lastUiRefresh = 0;
+
+  function animate() {
+    requestAnimationFrame(animate);
+    const dt = Math.min(clock.getDelta(), 0.05);
+    const elapsed = clock.elapsedTime;
+
+    cameraCtrl.update(dt);
+    island.update(elapsed);
+    buildings.update(elapsed);
+    npcs.update(dt);
+
+    const now = Date.now();
+    if (now - lastUiRefresh >= 250) {
+      store.tick(now);
+      lastUiRefresh = now;
+    }
+
+    renderer.render(scene, camera);
+  }
+
+  animate();
+}
+
+boot();

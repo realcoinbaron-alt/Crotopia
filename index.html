@@ -1,0 +1,72 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="theme-color" content="#102a43" />
+  <title>Crotopia — Mediterranean Island Strategy</title>
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🏛️</text></svg>" />
+  <link rel="stylesheet" href="css/style.css" />
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "https://unpkg.com/three@0.160.0/build/three.module.js"
+      }
+    }
+  </script>
+</head>
+<body>
+  <div id="game-root">
+    <canvas id="game-canvas"></canvas>
+
+    <!-- Top Resource HUD -->
+    <header id="hud-bar" class="hud-bar" aria-label="Resources">
+      <div class="res-pill" data-res="wood" title="Wood">
+        <span class="res-icon" aria-hidden="true">🪵</span>
+        <div class="res-meta">
+          <span class="res-val" id="res-wood">0</span>
+          <span class="res-rate" id="rate-wood">+0/m</span>
+        </div>
+      </div>
+      <div class="res-pill" data-res="stone" title="Stone">
+        <span class="res-icon" aria-hidden="true">🪨</span>
+        <div class="res-meta">
+          <span class="res-val" id="res-stone">0</span>
+          <span class="res-rate" id="rate-stone">+0/m</span>
+        </div>
+      </div>
+      <div class="res-pill" data-res="silver" title="Silver">
+        <span class="res-icon" aria-hidden="true">🪙</span>
+        <div class="res-meta">
+          <span class="res-val" id="res-silver">0</span>
+          <span class="res-rate" id="rate-silver">+0/m</span>
+        </div>
+      </div>
+      <div class="res-pill res-pop" data-res="pop" title="Population">
+        <span class="res-icon" aria-hidden="true">👥</span>
+        <div class="res-meta">
+          <span class="res-val" id="res-pop">0/0</span>
+          <span class="res-rate" id="res-storage">Cap 0</span>
+        </div>
+      </div>
+    </header>
+
+    <!-- Compact Active Quest Pill -->
+    <aside id="quest-widget" class="quest-widget" aria-label="Active Quest"></aside>
+
+    <!-- Active Build Queue Pill (shown only when building) -->
+    <div id="queue-pill" class="queue-pill hidden" aria-live="polite"></div>
+
+    <!-- Subtle Toast Notification -->
+    <div id="toast-container" class="toast-container" aria-live="polite"></div>
+
+    <!-- Building / Senate Popup (Hidden by default; opens on building tap) -->
+    <div id="popup-backdrop" class="popup-backdrop hidden" role="dialog" aria-modal="true">
+      <div id="popup-card" class="popup-card"></div>
+    </div>
+  </div>
+
+  <script type="module" src="js/main.js"></script>
+</body>
+</html>

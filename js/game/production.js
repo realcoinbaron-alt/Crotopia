@@ -1,130 +1,29 @@
 /**
- * Pure resource production, storage, population, and upgrade cost calculations.
- * Zero rendering dependencies — safe to run on a multiplayer server.
+ * Pure resource production, storage, population, upgrade, and recruitment math.
+ * Zero browser/DOM/Three.js dependencies — runs identically in Node & browser.
  */
 
-export const BUILDING_ORDER = [
-  "senate",
-  "timber",
-  "quarry",
-  "harbor",
-  "farm",
-  "temple",
-  "barracks",
-];
+import { BUILDING_DEFS, BUILDING_ORDER } from "./data/buildings.js";
+import { LAND_UNIT_ORDER, UNIT_DEFS } from "./data/units.js";
 
-export const BUILDING_DEFS = {
-  senate: {
-    id: "senate",
-    name: "Senate",
-    icon: "🏛️",
-    maxLevel: 20,
-    startLevel: 1,
-    description:
-      "The political heart of your Polis. Expanding the Senate speeds up construction and increases resource storage.",
-    baseCost: { wood: 90, stone: 90, silver: 70 },
-    costGrowth: 1.55,
-    basePop: 4,
-    baseTimeSec: 12,
-    effectSummary: (lvl) =>
-      `-${Math.min(45, (lvl - 1) * 3)}% build time · +${lvl * 400} storage`,
-  },
-  timber: {
-    id: "timber",
-    name: "Timber Camp",
-    icon: "🪵",
-    maxLevel: 20,
-    startLevel: 1,
-    description:
-      "Woodcutters fell Mediterranean pines and cypresses to supply timber for buildings and ships.",
-    baseCost: { wood: 55, stone: 45, silver: 30 },
-    costGrowth: 1.48,
-    basePop: 3,
-    baseTimeSec: 8,
-    effectSummary: (lvl) => `+${Math.round(18 * Math.pow(lvl, 1.32))} wood/min`,
-  },
-  quarry: {
-    id: "quarry",
-    name: "Quarry",
-    icon: "🪨",
-    maxLevel: 20,
-    startLevel: 1,
-    description:
-      "Stonecutters carve limestone and marble from the mountainside, unearthing occasional silver veins.",
-    baseCost: { wood: 65, stone: 40, silver: 35 },
-    costGrowth: 1.48,
-    basePop: 3,
-    baseTimeSec: 9,
-    effectSummary: (lvl) =>
-      `+${Math.round(16 * Math.pow(lvl, 1.32))} stone/min · +${Math.round(3 * lvl)} silver/min`,
-  },
-  harbor: {
-    id: "harbor",
-    name: "Harbor",
-    icon: "⚓",
-    maxLevel: 20,
-    startLevel: 1,
-    description:
-      "Merchant vessels dock in your sheltered cove, bringing silver coins through Aegean maritime trade.",
-    baseCost: { wood: 85, stone: 70, silver: 55 },
-    costGrowth: 1.52,
-    basePop: 4,
-    baseTimeSec: 11,
-    effectSummary: (lvl) => `+${Math.round(15 * Math.pow(lvl, 1.3))} silver/min`,
-  },
-  farm: {
-    id: "farm",
-    name: "Farm",
-    icon: "🌾",
-    maxLevel: 20,
-    startLevel: 1,
-    description:
-      "Golden wheat fields and olive groves sustain your growing citizenry and army.",
-    baseCost: { wood: 50, stone: 55, silver: 30 },
-    costGrowth: 1.46,
-    basePop: 0,
-    baseTimeSec: 8,
-    effectSummary: (lvl) => `${40 + lvl * 30} max population`,
-  },
-  temple: {
-    id: "temple",
-    name: "Temple",
-    icon: "⚡",
-    maxLevel: 20,
-    startLevel: 1,
-    description:
-      "Dedicated to the Olympian gods. Divine favor blesses all island resource production.",
-    baseCost: { wood: 80, stone: 100, silver: 90 },
-    costGrowth: 1.56,
-    basePop: 5,
-    baseTimeSec: 13,
-    effectSummary: (lvl) => `+${lvl * 6}% all resource output`,
-  },
-  barracks: {
-    id: "barracks",
-    name: "Barracks",
-    icon: "🛡️",
-    maxLevel: 20,
-    startLevel: 0,
-    description:
-      "Trains and quarters Hoplite soldiers to patrol and defend your island Polis.",
-    baseCost: { wood: 75, stone: 85, silver: 65 },
-    costGrowth: 1.52,
-    basePop: 6,
-    baseTimeSec: 10,
-    effectSummary: (lvl) =>
-      lvl === 0
-        ? "Unbuilt — construct to train Hoplites"
-        : `${3 + lvl} Hoplite guards patrolling`,
-  },
-};
+export { BUILDING_DEFS, BUILDING_ORDER, LAND_UNIT_ORDER, UNIT_DEFS };
 
 /**
- * Returns the level a building will reach after all currently queued upgrades for it finish.
+ * Helper to resolve a city from either a full state or a city object.
  */
-export function getEffectiveLevel(state, buildingId) {
-  let lvl = state.buildings[buildingId]?.level ?? 0;
-  for (const item of state.buildQueue) {
+export function resolveCity(stateOrCity, cityId) {
+  if (!stateOrCity) return null;
+  if (stateOrCity.cities) {
+    const id = cityId || stateOrCity.activeCityId;
+    return stateOrCity.cities[id] || Object.values(stateOrCity.cities)[0];
+  }
+  return stateOrCity;
+}
+
+export function getEffectiveLevel(stateOrCity, buildingId) {
+  const city = resolveCity(stateOrCity);
+  let lvl = city.buildings[buildingId]?.level ?? 0;
+  for (const item of city.buildQueue || []) {
     if (item.buildingId === buildingId) {
       lvl = Math.max(lvl, item.targetLevel);
     }
@@ -132,41 +31,61 @@ export function getEffectiveLevel(state, buildingId) {
   return lvl;
 }
 
-/**
- * Compute storage cap from Senate & Farm levels.
- */
-export function getStorageCap(state) {
-  const senateLvl = state.buildings.senate?.level ?? 1;
-  const farmLvl = state.buildings.farm?.level ?? 1;
-  return 1000 + senateLvl * 400 + farmLvl * 150;
+export function getStorageCap(stateOrCity) {
+  const city = resolveCity(stateOrCity);
+  const senateLvl = city.buildings.senate?.level ?? 1;
+  const farmLvl = city.buildings.farm?.level ?? 1;
+  const warehouseLvl = city.buildings.warehouse?.level ?? 0;
+  return 1000 + senateLvl * 400 + farmLvl * 150 + warehouseLvl * 800;
 }
 
-/**
- * Compute used and maximum population.
- */
-export function getPopulationStats(state) {
-  const farmLvl = state.buildings.farm?.level ?? 1;
-  const max = 40 + farmLvl * 30;
+export function getTotalArmyCount(stateOrCity, category = "land") {
+  const city = resolveCity(stateOrCity);
+  let total = 0;
+  for (const [id, count] of Object.entries(city.units || {})) {
+    const def = UNIT_DEFS[id];
+    if (def && (!category || def.category === category)) {
+      total += count || 0;
+    }
+  }
+  return total;
+}
+
+export function getPopulationStats(stateOrCity) {
+  const city = resolveCity(stateOrCity);
+  const farmLvl = city.buildings.farm?.level ?? 1;
+  const max = 60 + farmLvl * 45;
   let used = 8; // Base townsfolk
+
   for (const id of BUILDING_ORDER) {
     const def = BUILDING_DEFS[id];
-    const lvl = getEffectiveLevel(state, id);
+    if (!def) continue;
+    const lvl = getEffectiveLevel(city, id);
     if (lvl > 0 && def.basePop > 0) {
       used += Math.round(def.basePop * lvl * 1.15);
     }
   }
+
+  for (const [unitId, count] of Object.entries(city.units || {})) {
+    const def = UNIT_DEFS[unitId];
+    if (def && count > 0) used += def.pop * count;
+  }
+
+  for (const q of city.recruitQueue || []) {
+    const def = UNIT_DEFS[q.unitId];
+    if (def && q.remaining > 0) used += def.pop * q.remaining;
+  }
+
   return { used, max, free: Math.max(0, max - used) };
 }
 
-/**
- * Compute current resource production rates (per minute and per second).
- */
-export function getProductionRates(state) {
-  const timberLvl = state.buildings.timber?.level ?? 0;
-  const quarryLvl = state.buildings.quarry?.level ?? 0;
-  const harborLvl = state.buildings.harbor?.level ?? 0;
-  const templeLvl = state.buildings.temple?.level ?? 0;
-  const senateLvl = state.buildings.senate?.level ?? 1;
+export function getProductionRates(stateOrCity) {
+  const city = resolveCity(stateOrCity);
+  const timberLvl = city.buildings.timber?.level ?? 0;
+  const quarryLvl = city.buildings.quarry?.level ?? 0;
+  const harborLvl = city.buildings.harbor?.level ?? 0;
+  const templeLvl = city.buildings.temple?.level ?? 0;
+  const senateLvl = city.buildings.senate?.level ?? 1;
 
   const templeMult = 1 + templeLvl * 0.06;
 
@@ -199,16 +118,14 @@ export function getProductionRates(state) {
   };
 }
 
-/**
- * Compute the upgrade cost and duration for reaching targetLevel.
- */
-export function getUpgradeCost(state, buildingId, targetLevel) {
+export function getUpgradeCost(stateOrCity, buildingId, targetLevel) {
+  const city = resolveCity(stateOrCity);
   const def = BUILDING_DEFS[buildingId];
   if (!def) return null;
   const exp = Math.max(0, targetLevel - 1);
   const mult = Math.pow(def.costGrowth, exp);
-  const senateLvl = state.buildings.senate?.level ?? 1;
-  const speedMult = Math.max(0.55, 1 - (senateLvl - 1) * 0.03);
+  const senateLvl = city.buildings.senate?.level ?? 1;
+  const speedMult = Math.max(0.52, 1 - (senateLvl - 1) * 0.03);
 
   return {
     wood: Math.round(def.baseCost.wood * mult),
@@ -216,6 +133,27 @@ export function getUpgradeCost(state, buildingId, targetLevel) {
     silver: Math.round(def.baseCost.silver * mult),
     pop: def.basePop > 0 ? Math.round(def.basePop * 1.15) : 0,
     durationSec: Math.max(5, Math.round(def.baseTimeSec * Math.pow(1.38, exp) * speedMult)),
+  };
+}
+
+export function getRecruitTimeSec(stateOrCity, unitId) {
+  const city = resolveCity(stateOrCity);
+  const def = UNIT_DEFS[unitId];
+  if (!def) return 10;
+  const barracksLvl = city.buildings.barracks?.level ?? 1;
+  const speedMult = Math.max(0.5, 1 - Math.max(0, barracksLvl - 1) * 0.03);
+  return Math.max(2, Math.round(def.trainTimeSec * speedMult));
+}
+
+export function getRecruitCost(unitId, count = 1) {
+  const def = UNIT_DEFS[unitId];
+  if (!def) return null;
+  const n = Math.max(1, Math.floor(count));
+  return {
+    wood: def.cost.wood * n,
+    stone: def.cost.stone * n,
+    silver: def.cost.silver * n,
+    pop: def.pop * n,
   };
 }
 
@@ -227,15 +165,12 @@ export function canAfford(resources, cost) {
   );
 }
 
-/**
- * Advance resource stockpiles by dtSec seconds, clamped to storage cap.
- */
-export function applyProduction(state, dtSec) {
+export function applyProduction(city, dtSec) {
   if (dtSec <= 0) return;
-  const { perSec } = getProductionRates(state);
-  const cap = getStorageCap(state);
+  const { perSec } = getProductionRates(city);
+  const cap = getStorageCap(city);
 
-  state.resources.wood = Math.min(cap, state.resources.wood + perSec.wood * dtSec);
-  state.resources.stone = Math.min(cap, state.resources.stone + perSec.stone * dtSec);
-  state.resources.silver = Math.min(cap, state.resources.silver + perSec.silver * dtSec);
+  city.resources.wood = Math.min(cap, city.resources.wood + perSec.wood * dtSec);
+  city.resources.stone = Math.min(cap, city.resources.stone + perSec.stone * dtSec);
+  city.resources.silver = Math.min(cap, city.resources.silver + perSec.silver * dtSec);
 }

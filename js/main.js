@@ -1,6 +1,6 @@
 import * as THREE from "three";
 import { createGameStore } from "./game/state.js";
-import { BUILDING_DEFS } from "./game/production.js";
+import { BUILDING_DEFS, UNIT_DEFS } from "./game/production.js";
 import { createIslandScene } from "./render/island.js";
 import { createBuildingsManager } from "./render/buildings.js";
 import { createNPCsManager } from "./render/npcs.js";
@@ -47,6 +47,10 @@ function boot() {
     onOpenSenate: () => {
       buildings.setSelected("senate");
       senateUI.openSenate();
+    },
+    onOpenBarracks: () => {
+      buildings.setSelected("barracks");
+      senateUI.openBarracks("recruit");
     },
   });
 
@@ -98,6 +102,10 @@ function boot() {
         const def = BUILDING_DEFS[done.buildingId];
         hud.showToast(`${def.icon} ${def.name} reached Level ${done.targetLevel}!`);
       }
+      for (const trained of event.trainedUnits || []) {
+        const uDef = UNIT_DEFS[trained.unitId];
+        hud.showToast(`${uDef.icon} +${trained.count} ${uDef.name} joined your garrison!`);
+      }
       if (event.questUnlocked) {
         hud.showToast("✨ Quest complete! Tap the quest card to claim.");
       }
@@ -126,6 +134,10 @@ function boot() {
     openSenate: () => {
       buildings.setSelected("senate");
       senateUI.openSenate();
+    },
+    openBarracks: () => {
+      buildings.setSelected("barracks");
+      senateUI.openBarracks("recruit");
     },
     closePopup: () => senateUI.close(),
   };

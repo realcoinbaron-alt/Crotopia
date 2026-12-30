@@ -1,12 +1,17 @@
 import {
   BUILDING_DEFS,
   BUILDING_ORDER,
+  LAND_UNIT_ORDER,
+  UNIT_DEFS,
   canAfford,
   getEffectiveLevel,
   getPopulationStats,
+  getRecruitCost,
+  getRecruitTimeSec,
+  getTotalArmyCount,
   getUpgradeCost,
 } from "../game/production.js";
-import { MAX_BUILD_QUEUE } from "../game/state.js";
+import { MAX_BUILD_QUEUE, MAX_RECRUIT_QUEUE, getActiveCity } from "../game/state.js";
 
 function formatDuration(sec) {
   if (sec < 60) return `${sec}s`;
@@ -16,26 +21,26 @@ function formatDuration(sec) {
 }
 
 function formatLeft(ms) {
-  const sec = Math.max(0, Math.ceil(ms / 1000));
-  return formatDuration(sec);
+  return formatDuration(Math.max(0, Math.ceil(ms / 1000)));
 }
 
 /**
- * Controls the popup modal (hidden by default):
- * - Single building detail popup when tapping Timber Camp, Quarry, Farm, Temple, Barracks, Harbor
- * - Full Senate Upgrade Panel when tapping Senate (or clicking "Open Senate" from a building popup)
+ * Controls the contextual popup modals (hidden by default):
+ * - Single building popup
+ * - Barracks recruitment & unit roster popup
+ * - Full Senate upgrade panel
  */
 export function createSenateUI(store, { onClose, showToast } = {}) {
   const backdrop = document.getElementById("popup-backdrop");
   const card = document.getElementById("popup-card");
 
-  let activeMode = null; // null | { kind: 'building', buildingId } | { kind: 'senate' }
+  let activeMode = null; // null | { kind: 'building', buildingId } | { kind: 'barracks', tab: 'recruit' | 'upgrade' } | { kind: 'senate' }
 
   function close() {
     activeMode = null;
     backdrop.classList.add("hidden");
     card.innerHTML = "";
-    if (typeof onClose === "function") onClose();
+    onClose?.();
   }
 
   function openBuilding(buildingId) {
@@ -43,7 +48,17 @@ export function createSenateUI(store, { onClose, showToast } = {}) {
       openSenate();
       return;
     }
+    if (buildingId === "barracks") {
+      openBarracks("recruit");
+      return;
+    }
     activeMode = { kind: "building", buildingId };
+    backdrop.classList.remove("hidden");
+    render(store.getState());
+  }
+
+  function openBarracks(tab = "recruit") {
+    activeMode = { kind: "barracks", tab };
     backdrop.classList.remove("hidden");
     render(store.getState());
   }
@@ -54,44 +69,39 @@ export function createSenateUI(store, { onClose, showToast } = {}) {
     render(store.getState());
   }
 
-  function renderCostChips(state, cost, popFree) {
-    const wOk = state.resources.wood >= cost.wood;
-    const sOk = state.resources.stone >= cost.stone;
-    const gOk = state.resources.silver >= cost.silver;
-    const pOk = popFree >= cost.pop;
+  function renderCostChips(city, cost, popFree, durationSec = cost.durationSec) {
+    const wOk = city.resources.wood >= cost.wood;
+    const sOk = city.resources.stone >= cost.stone;
+    const gOk = city.resources.silver >= cost.silver;
+    const pOk = popFree >= (cost.pop || 0);
 
     return `
       <div class="cost-row">
-        <span class="cost-chip ${wOk ? "sufficient" : "insufficient"}">🪵 ${cost.wood}</span>
-        <span class="cost-chip ${sOk ? "sufficient" : "insufficient"}">🪨 ${cost.stone}</span>
-        <span class="cost-chip ${gOk ? "sufficient" : "insufficient"}">🪙 ${cost.silver}</span>
-        ${
-          cost.pop > 0
-            ? `<span class="cost-chip ${pOk ? "sufficient" : "insufficient"}">👥 ${cost.pop}</span>`
-            : ""
-        }
-        <span class="cost-chip">⏱ ${formatDuration(cost.durationSec)}</span>
+        ${cost.wood > 0 ? `<span class="cost-chip ${wOk ? "sufficient" : "insufficient"}">🪵 ${cost.wood}</span>` : ""}
+        ${cost.stone > 0 ? `<span class="cost-chip ${sOk ? "sufficient" : "insufficient"}">🪨 ${cost.stone}</span>` : ""}
+        ${cost.silver > 0 ? `<span class="cost-chip ${gOk ? "sufficient" : "insufficient"}">🪙 ${cost.silver}</span>` : ""}
+        ${cost.pop > 0 ? `<span class="cost-chip ${pOk ? "sufficient" : "insufficient"}">👥 ${cost.pop}</span>` : ""}
+        ${durationSec ? `<span class="cost-chip">⏱ ${formatDuration(durationSec)}</span>` : ""}
       </div>
     `;
   }
 
-  function renderQueueSection(state, now) {
-    if (state.buildQueue.length === 0) return "";
-    const itemsHtml = state.buildQueue
+  function renderBuildQueueSection(city, now) {
+    if (city.buildQueue.length === 0) return "";
+    const itemsHtml = city.buildQueue
       .map((item, idx) => {
         const def = BUILDING_DEFS[item.buildingId];
         const totalMs = item.durationSec * 1000;
         const elapsed = Math.max(0, now - item.startedAt);
         const pct = idx === 0 ? Math.min(100, Math.round((elapsed / totalMs) * 100)) : 0;
         const status = idx === 0 ? formatLeft(item.finishesAt - now) : "Queued";
-
         return `
           <div class="queue-item">
             <div class="queue-item-top">
               <span>${def.icon} ${def.name} → Lv. ${item.targetLevel}</span>
               <span>
                 ${status}
-                <button class="btn-cancel" data-cancel-idx="${idx}">Cancel</button>
+                <button class="btn-cancel" data-cancel-build="${idx}">Cancel</button>
               </span>
             </div>
             <div class="progress-track">
@@ -104,25 +114,107 @@ export function createSenateUI(store, { onClose, showToast } = {}) {
 
     return `
       <div class="queue-section">
-        <div class="section-label">Construction Queue (${state.buildQueue.length}/${MAX_BUILD_QUEUE})</div>
+        <div class="section-label">Construction Queue (${city.buildQueue.length}/${MAX_BUILD_QUEUE})</div>
         ${itemsHtml}
       </div>
     `;
   }
 
-  function renderBuildingView(state, buildingId, now) {
+  function renderRecruitQueueSection(city, now) {
+    if (city.recruitQueue.length === 0) return "";
+    const itemsHtml = city.recruitQueue
+      .map((item, idx) => {
+        const uDef = UNIT_DEFS[item.unitId];
+        const unitMs = item.unitTimeSec * 1000;
+        const elapsed = Math.max(0, unitMs - Math.max(0, item.nextUnitAt - now));
+        const pct = idx === 0 ? Math.min(100, Math.round((elapsed / unitMs) * 100)) : 0;
+        const status = idx === 0 ? `Next: ${formatLeft(item.nextUnitAt - now)}` : "Queued";
+        return `
+          <div class="queue-item">
+            <div class="queue-item-top">
+              <span>${uDef.icon} ${uDef.name} ×${item.remaining}</span>
+              <span>
+                ${status}
+                <button class="btn-cancel" data-cancel-recruit="${idx}">Cancel</button>
+              </span>
+            </div>
+            <div class="progress-track">
+              <div class="progress-fill" style="width:${pct}%"></div>
+            </div>
+          </div>
+        `;
+      })
+      .join("");
+
+    return `
+      <div class="queue-section">
+        <div class="section-label">Training Queue (${city.recruitQueue.length}/${MAX_RECRUIT_QUEUE})</div>
+        ${itemsHtml}
+      </div>
+    `;
+  }
+
+  function renderBuildingBody(city, buildingId, now) {
     const def = BUILDING_DEFS[buildingId];
-    if (!def) return;
-    const curLvl = state.buildings[buildingId]?.level ?? 0;
-    const effLvl = getEffectiveLevel(state, buildingId);
+    const curLvl = city.buildings[buildingId]?.level ?? 0;
+    const effLvl = getEffectiveLevel(city, buildingId);
     const nextLvl = effLvl + 1;
     const isMax = nextLvl > def.maxLevel;
-    const cost = isMax ? null : getUpgradeCost(state, buildingId, nextLvl);
-    const pop = getPopulationStats(state);
-    const queueFull = state.buildQueue.length >= MAX_BUILD_QUEUE;
+    const cost = isMax ? null : getUpgradeCost(city, buildingId, nextLvl);
+    const pop = getPopulationStats(city);
+    const queueFull = city.buildQueue.length >= MAX_BUILD_QUEUE;
     const affordable =
-      !isMax && !queueFull && canAfford(state.resources, cost) && pop.free >= cost.pop;
+      !isMax && !queueFull && canAfford(city.resources, cost) && pop.free >= cost.pop;
 
+    return `
+      <p class="building-desc">${def.description}</p>
+      <div class="stat-grid">
+        <div class="stat-box">
+          <div class="stat-label">Current Effect</div>
+          <div class="stat-value">${def.effectSummary(curLvl)}</div>
+        </div>
+        <div class="stat-box">
+          <div class="stat-label">${isMax ? "Status" : `At Level ${nextLvl}`}</div>
+          <div class="stat-value">${isMax ? "Max Level" : def.effectSummary(nextLvl)}</div>
+        </div>
+      </div>
+      ${renderBuildQueueSection(city, now)}
+      ${
+        isMax
+          ? ""
+          : `
+        <div>
+          <div class="section-label" style="margin-bottom:6px">
+            ${curLvl === 0 ? "Construction Cost" : `Upgrade to Level ${nextLvl}`}
+          </div>
+          ${renderCostChips(city, cost, pop.free)}
+        </div>
+      `
+      }
+      <div class="popup-actions">
+        ${
+          isMax
+            ? ""
+            : `<button class="btn-primary" data-upgrade="${buildingId}" ${affordable ? "" : "disabled"}>
+                ${
+                  queueFull
+                    ? "Queue Full"
+                    : curLvl === 0
+                    ? `Build ${def.name} (Lv. 1)`
+                    : `Upgrade to Lv. ${nextLvl}`
+                }
+              </button>`
+        }
+        <button class="btn-secondary" data-open-senate="true">🏛️ Senate</button>
+      </div>
+    `;
+  }
+
+  function renderBuildingView(city, buildingId, now) {
+    const def = BUILDING_DEFS[buildingId];
+    if (!def) return;
+    const curLvl = city.buildings[buildingId]?.level ?? 0;
+    const effLvl = getEffectiveLevel(city, buildingId);
     card.innerHTML = `
       <div class="popup-header">
         <div class="popup-title-wrap">
@@ -135,64 +227,107 @@ export function createSenateUI(store, { onClose, showToast } = {}) {
         <button class="btn-close" data-close="true" aria-label="Close">✕</button>
       </div>
       <div class="popup-body">
-        <p class="building-desc">${def.description}</p>
-        <div class="stat-grid">
-          <div class="stat-box">
-            <div class="stat-label">Current Effect</div>
-            <div class="stat-value">${def.effectSummary(curLvl)}</div>
-          </div>
-          <div class="stat-box">
-            <div class="stat-label">${isMax ? "Status" : `At Level ${nextLvl}`}</div>
-            <div class="stat-value">${isMax ? "Max Level" : def.effectSummary(nextLvl)}</div>
-          </div>
-        </div>
-        ${renderQueueSection(state, now)}
-        ${
-          isMax
-            ? ""
-            : `
-          <div>
-            <div class="section-label" style="margin-bottom:6px">
-              ${curLvl === 0 ? "Construction Cost" : `Upgrade to Level ${nextLvl}`}
-            </div>
-            ${renderCostChips(state, cost, pop.free)}
-          </div>
-        `
-        }
-        <div class="popup-actions">
-          ${
-            isMax
-              ? ""
-              : `<button class="btn-primary" data-upgrade="${buildingId}" ${affordable ? "" : "disabled"}>
-                  ${
-                    queueFull
-                      ? "Queue Full"
-                      : curLvl === 0
-                      ? `Build ${def.name} (Lv. 1)`
-                      : `Upgrade to Lv. ${nextLvl}`
-                  }
-                </button>`
-          }
-          <button class="btn-secondary" data-open-senate="true">🏛️ Senate</button>
-        </div>
+        ${renderBuildingBody(city, buildingId, now)}
       </div>
     `;
   }
 
-  function renderSenateView(state, now) {
-    const senateLvl = state.buildings.senate?.level ?? 1;
-    const pop = getPopulationStats(state);
-    const queueFull = state.buildQueue.length >= MAX_BUILD_QUEUE;
+  function renderBarracksView(city, tab, now) {
+    const curLvl = city.buildings.barracks?.level ?? 0;
+    const pop = getPopulationStats(city);
+    const totalArmy = getTotalArmyCount(city, "land");
+    const queueFull = city.recruitQueue.length >= MAX_RECRUIT_QUEUE;
+
+    const rosterHtml = LAND_UNIT_ORDER.map((id) => {
+      const u = UNIT_DEFS[id];
+      const owned = city.units[id] || 0;
+      return `<span class="roster-chip">${u.icon} ${u.name}: <strong>${owned}</strong></span>`;
+    }).join("");
+
+    const unitsHtml = LAND_UNIT_ORDER.map((id) => {
+      const u = UNIT_DEFS[id];
+      const owned = city.units[id] || 0;
+      const unlocked = curLvl >= u.minBarracks;
+      const timeSec = getRecruitTimeSec(city, id);
+      const cost1 = getRecruitCost(id, 1);
+      const cost5 = getRecruitCost(id, 5);
+      const can1 = unlocked && !queueFull && canAfford(city.resources, cost1) && pop.free >= cost1.pop;
+      const can5 = unlocked && !queueFull && canAfford(city.resources, cost5) && pop.free >= cost5.pop;
+
+      return `
+        <div class="unit-card">
+          <div class="unit-card-top">
+            <div>
+              <div class="senate-row-name">${u.icon} ${u.name} <span class="senate-row-lvl">(Owned: ${owned})</span></div>
+              <div class="unit-stats-line">
+                <span>ATK ${u.attack} (${u.attackType})</span>
+                <span>DEF B:${u.defense.blunt} S:${u.defense.sharp} D:${u.defense.distance}</span>
+                <span>SPD ${u.speed} · Loot ${u.loot}</span>
+              </div>
+            </div>
+            <div class="unit-actions">
+              ${
+                unlocked
+                  ? `
+                    <button class="btn-train" data-recruit="${id}" data-count="1" ${can1 ? "" : "disabled"}>+1</button>
+                    <button class="btn-train" data-recruit="${id}" data-count="5" ${can5 ? "" : "disabled"}>+5</button>
+                  `
+                  : `<span class="badge-locked">Barracks Lv.${u.minBarracks}</span>`
+              }
+            </div>
+          </div>
+          ${renderCostChips(city, cost1, pop.free, timeSec)}
+        </div>
+      `;
+    }).join("");
+
+    card.innerHTML = `
+      <div class="popup-header">
+        <div class="popup-title-wrap">
+          <span class="popup-icon">🛡️</span>
+          <div>
+            <h2 class="popup-title">Barracks &amp; Army Roster</h2>
+            <div class="popup-subtitle">Level ${curLvl} · ${totalArmy} land troops · ${pop.free} free pop</div>
+          </div>
+        </div>
+        <button class="btn-close" data-close="true" aria-label="Close">✕</button>
+      </div>
+      <div class="popup-body">
+        <div class="tab-bar">
+          <button class="tab-btn ${tab === "recruit" ? "active" : ""}" data-barracks-tab="recruit">⚔️ Recruit &amp; Roster</button>
+          <button class="tab-btn ${tab === "upgrade" ? "active" : ""}" data-barracks-tab="upgrade">🔨 Upgrade Barracks</button>
+        </div>
+        ${
+          tab === "upgrade"
+            ? renderBuildingBody(city, "barracks", now)
+            : `
+              <div>
+                <div class="section-label" style="margin-bottom:6px">Current Garrison</div>
+                <div class="roster-strip">${rosterHtml}</div>
+              </div>
+              ${renderRecruitQueueSection(city, now)}
+              <div class="section-label">Recruit Land Units</div>
+              <div class="senate-list">${unitsHtml}</div>
+            `
+        }
+      </div>
+    `;
+  }
+
+  function renderSenateView(city, now) {
+    const senateLvl = city.buildings.senate?.level ?? 1;
+    const pop = getPopulationStats(city);
+    const queueFull = city.buildQueue.length >= MAX_BUILD_QUEUE;
 
     const rowsHtml = BUILDING_ORDER.map((id) => {
       const def = BUILDING_DEFS[id];
-      const curLvl = state.buildings[id]?.level ?? 0;
-      const effLvl = getEffectiveLevel(state, id);
+      const curLvl = city.buildings[id]?.level ?? 0;
+      const effLvl = getEffectiveLevel(city, id);
       const nextLvl = effLvl + 1;
       const isMax = nextLvl > def.maxLevel;
-      const cost = isMax ? null : getUpgradeCost(state, id, nextLvl);
+      const cost = isMax ? null : getUpgradeCost(city, id, nextLvl);
       const canDo =
-        !isMax && !queueFull && canAfford(state.resources, cost) && pop.free >= cost.pop;
+        !isMax && !queueFull && canAfford(city.resources, cost) && pop.free >= cost.pop;
 
       return `
         <div class="senate-row">
@@ -215,7 +350,7 @@ export function createSenateUI(store, { onClose, showToast } = {}) {
                   </button>`
             }
           </div>
-          ${isMax ? "" : `<div class="senate-row-bottom">${renderCostChips(state, cost, pop.free)}</div>`}
+          ${isMax ? "" : `<div class="senate-row-bottom">${renderCostChips(city, cost, pop.free)}</div>`}
         </div>
       `;
     }).join("");
@@ -232,7 +367,7 @@ export function createSenateUI(store, { onClose, showToast } = {}) {
         <button class="btn-close" data-close="true" aria-label="Close">✕</button>
       </div>
       <div class="popup-body">
-        ${renderQueueSection(state, now)}
+        ${renderBuildQueueSection(city, now)}
         <div class="section-label">Island Buildings</div>
         <div class="senate-list">${rowsHtml}</div>
       </div>
@@ -241,10 +376,13 @@ export function createSenateUI(store, { onClose, showToast } = {}) {
 
   function render(state, now = Date.now()) {
     if (!activeMode) return;
+    const city = getActiveCity(state);
     if (activeMode.kind === "senate") {
-      renderSenateView(state, now);
+      renderSenateView(city, now);
+    } else if (activeMode.kind === "barracks") {
+      renderBarracksView(city, activeMode.tab, now);
     } else {
-      renderBuildingView(state, activeMode.buildingId, now);
+      renderBuildingView(city, activeMode.buildingId, now);
     }
   }
 
@@ -261,6 +399,25 @@ export function createSenateUI(store, { onClose, showToast } = {}) {
       openSenate();
       return;
     }
+    const tabBtn = e.target.closest("[data-barracks-tab]");
+    if (tabBtn) {
+      openBarracks(tabBtn.getAttribute("data-barracks-tab"));
+      return;
+    }
+    const recruitBtn = e.target.closest("[data-recruit]");
+    if (recruitBtn) {
+      const unit = recruitBtn.getAttribute("data-recruit");
+      const count = Number(recruitBtn.getAttribute("data-count") || 1);
+      const res = store.dispatch({ type: "recruit", unit, count });
+      if (res.ok) {
+        const uDef = UNIT_DEFS[unit];
+        showToast?.(`${uDef.icon} Training ${count}× ${uDef.name}!`);
+        render(store.getState());
+      } else {
+        showToast?.(res.error);
+      }
+      return;
+    }
     const upgBtn = e.target.closest("[data-upgrade]");
     if (upgBtn) {
       const building = upgBtn.getAttribute("data-upgrade");
@@ -274,12 +431,22 @@ export function createSenateUI(store, { onClose, showToast } = {}) {
       }
       return;
     }
-    const cancelBtn = e.target.closest("[data-cancel-idx]");
-    if (cancelBtn) {
-      const idx = Number(cancelBtn.getAttribute("data-cancel-idx"));
+    const cancelBuild = e.target.closest("[data-cancel-build]");
+    if (cancelBuild) {
+      const idx = Number(cancelBuild.getAttribute("data-cancel-build"));
       const res = store.dispatch({ type: "cancelUpgrade", index: idx });
       if (res.ok) {
         showToast?.("Upgrade cancelled (80% refunded)");
+        render(store.getState());
+      }
+      return;
+    }
+    const cancelRecruit = e.target.closest("[data-cancel-recruit]");
+    if (cancelRecruit) {
+      const idx = Number(cancelRecruit.getAttribute("data-cancel-recruit"));
+      const res = store.dispatch({ type: "cancelRecruit", index: idx });
+      if (res.ok) {
+        showToast?.("Training cancelled (80% refunded)");
         render(store.getState());
       }
     }
@@ -291,6 +458,7 @@ export function createSenateUI(store, { onClose, showToast } = {}) {
 
   return {
     openBuilding,
+    openBarracks,
     openSenate,
     close,
     render,

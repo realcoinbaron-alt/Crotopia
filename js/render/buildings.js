@@ -1,5 +1,6 @@
 import * as THREE from "three";
 import { BUILDING_LOCATIONS, getIslandHeight } from "./island.js";
+import { getActiveCity } from "../game/state.js";
 
 // Shared Greek architectural materials
 const MAT = {
@@ -507,9 +508,10 @@ export function createBuildingsManager(scene) {
   }
 
   function sync(state) {
-    const upgradingIds = new Set(state.buildQueue.map((q) => q.buildingId));
+    const city = getActiveCity(state);
+    const upgradingIds = new Set((city.buildQueue || []).map((q) => q.buildingId));
     for (const id of Object.keys(BUILDING_LOCATIONS)) {
-      const lvl = state.buildings[id]?.level ?? 0;
+      const lvl = city.buildings[id]?.level ?? 0;
       rebuildSlot(id, lvl, upgradingIds.has(id));
     }
   }

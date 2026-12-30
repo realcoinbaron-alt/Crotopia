@@ -1,76 +1,170 @@
 /**
- * Pure, serializable game state and action/command dispatcher.
- * Zero Three.js or DOM dependencies (except optional localStorage persistence helper).
- * Designed so the same state & command logic can move to a multiplayer server later.
+ * Pure, serializable, versioned game state and action/command dispatcher.
+ * Zero Three.js or DOM dependencies — runs unchanged in Node & browser.
  */
 
+import { BUILDING_DEFS, BUILDING_ORDER } from "./data/buildings.js";
+import { UNIT_DEFS, createEmptyUnits } from "./data/units.js";
 import {
-  BUILDING_DEFS,
-  BUILDING_ORDER,
   applyProduction,
   canAfford,
   getEffectiveLevel,
   getPopulationStats,
+  getRecruitCost,
+  getRecruitTimeSec,
   getStorageCap,
   getUpgradeCost,
+  resolveCity,
 } from "./production.js";
 import { QUEST_DEFS, evaluateQuests } from "./quests.js";
 
-export const STORAGE_KEY = "grepolis_polis_state_v1";
+export const STORAGE_KEY = "crotopia_state";
+export const LEGACY_STORAGE_KEY = "grepolis_polis_state_v1";
+export const STATE_VERSION = 2;
 export const MAX_BUILD_QUEUE = 2;
+export const MAX_RECRUIT_QUEUE = 4;
 
-export function createInitialState(now = Date.now()) {
+export function createCityState(id = "city_1", name = "Crotopia") {
   const buildings = {};
-  for (const id of BUILDING_ORDER) {
-    buildings[id] = { level: BUILDING_DEFS[id].startLevel };
+  for (const bId of BUILDING_ORDER) {
+    buildings[bId] = { level: BUILDING_DEFS[bId].startLevel };
   }
+  const units = createEmptyUnits();
+  // Start with a small town guard of 3 Hoplites
+  units.hoplite = 3;
 
+  return {
+    id,
+    name,
+    resources: {
+      wood: 260,
+      stone: 240,
+      silver: 220,
+    },
+    buildings,
+    buildQueue: [],
+    units,
+    recruitQueue: [], // [{ unitId, totalCount, remaining, unitTimeSec, startedAt, nextUnitAt, finishesAt, unitCost }]
+  };
+}
+
+export function createInitialState(now = Date.now(), seed = 133742) {
   const quests = {};
   for (const q of QUEST_DEFS) {
     quests[q.id] = { completed: false, claimed: false };
   }
 
+  const primary = createCityState("city_1", "Crotopia");
   return {
-    version: 1,
-    cityName: "Crotopia",
+    version: STATE_VERSION,
+    rngSeed: seed >>> 0,
+    playerName: "Archon",
+    activeCityId: primary.id,
+    cities: {
+      [primary.id]: primary,
+    },
     createdAt: now,
     lastTickAt: now,
-    resources: {
-      wood: 220,
-      stone: 200,
-      silver: 160,
-    },
-    buildings,
-    buildQueue: [], // [{ buildingId, targetLevel, startedAt, finishesAt, durationSec, cost }]
     quests,
   };
+}
+
+/**
+ * Pure schema migration function. Upgrades v1 (flat city) or partial saves to STATE_VERSION.
+ */
+export function migrate(raw, now = Date.now()) {
+  if (!raw || typeof raw !== "object") {
+    return createInitialState(now);
+  }
+
+  let data = raw;
+
+  // v1 -> v2: wrap flat city fields into state.cities.city_1 + add units & recruitQueue + rngSeed
+  if (!data.version || data.version < 2) {
+    const base = createInitialState(now);
+    const city = base.cities.city_1;
+    if (data.cityName) city.name = data.cityName;
+    if (data.resources) {
+      city.resources = {
+        wood: Number(data.resources.wood) || 0,
+        stone: Number(data.resources.stone) || 0,
+        silver: Number(data.resources.silver) || 0,
+      };
+    }
+    if (data.buildings) {
+      for (const bId of BUILDING_ORDER) {
+        if (data.buildings[bId] && typeof data.buildings[bId].level === "number") {
+          city.buildings[bId] = { level: data.buildings[bId].level };
+        }
+      }
+      // Ensure Barracks is at least level 1 if unbuilt in old v1 save? Keep player's level cleanly.
+    }
+    if (Array.isArray(data.buildQueue)) {
+      city.buildQueue = data.buildQueue;
+    }
+    if (data.quests && typeof data.quests === "object") {
+      for (const q of QUEST_DEFS) {
+        if (data.quests[q.id]) base.quests[q.id] = data.quests[q.id];
+      }
+    }
+    if (typeof data.createdAt === "number") base.createdAt = data.createdAt;
+    if (typeof data.lastTickAt === "number") base.lastTickAt = data.lastTickAt;
+    data = base;
+  }
+
+  // Ensure all required fields & new data-table entries exist on every city
+  if (!data.cities || Object.keys(data.cities).length === 0) {
+    return createInitialState(now);
+  }
+  if (!data.activeCityId || !data.cities[data.activeCityId]) {
+    data.activeCityId = Object.keys(data.cities)[0];
+  }
+  if (typeof data.rngSeed !== "number") data.rngSeed = 133742;
+  if (typeof data.lastTickAt !== "number") data.lastTickAt = now;
+
+  for (const city of Object.values(data.cities)) {
+    city.buildings = city.buildings || {};
+    for (const bId of BUILDING_ORDER) {
+      if (!city.buildings[bId]) {
+        city.buildings[bId] = { level: BUILDING_DEFS[bId].startLevel };
+      }
+    }
+    city.buildQueue = Array.isArray(city.buildQueue) ? city.buildQueue : [];
+    city.units = { ...createEmptyUnits(), ...(city.units || {}) };
+    city.recruitQueue = Array.isArray(city.recruitQueue) ? city.recruitQueue : [];
+  }
+
+  data.quests = data.quests || {};
+  for (const q of QUEST_DEFS) {
+    if (!data.quests[q.id]) {
+      data.quests[q.id] = { completed: false, claimed: false };
+    }
+  }
+
+  data.version = STATE_VERSION;
+  return data;
+}
+
+export function getActiveCity(state) {
+  return resolveCity(state);
 }
 
 export function loadState(storage = typeof localStorage !== "undefined" ? localStorage : null) {
   const now = Date.now();
   if (!storage) return createInitialState(now);
   try {
-    const raw = storage.getItem(STORAGE_KEY);
-    if (!raw) return createInitialState(now);
-    const parsed = JSON.parse(raw);
-    if (!parsed || parsed.version !== 1 || !parsed.buildings || !parsed.resources) {
-      return createInitialState(now);
+    let rawStr = storage.getItem(STORAGE_KEY);
+    let migratedFromLegacy = false;
+    if (!rawStr) {
+      rawStr = storage.getItem(LEGACY_STORAGE_KEY);
+      migratedFromLegacy = Boolean(rawStr);
     }
-    // Ensure all defined buildings & quests exist even after schema additions
-    for (const id of BUILDING_ORDER) {
-      if (!parsed.buildings[id]) {
-        parsed.buildings[id] = { level: BUILDING_DEFS[id].startLevel };
-      }
+    if (!rawStr) return createInitialState(now);
+    const state = migrate(JSON.parse(rawStr), now);
+    if (migratedFromLegacy) {
+      storage.setItem(STORAGE_KEY, JSON.stringify(state));
     }
-    parsed.quests = parsed.quests || {};
-    for (const q of QUEST_DEFS) {
-      if (!parsed.quests[q.id]) {
-        parsed.quests[q.id] = { completed: false, claimed: false };
-      }
-    }
-    parsed.buildQueue = Array.isArray(parsed.buildQueue) ? parsed.buildQueue : [];
-    parsed.lastTickAt = typeof parsed.lastTickAt === "number" ? parsed.lastTickAt : now;
-    return parsed;
+    return state;
   } catch {
     return createInitialState(now);
   }
@@ -81,22 +175,258 @@ export function saveState(state, storage = typeof localStorage !== "undefined" ?
   try {
     storage.setItem(STORAGE_KEY, JSON.stringify(state));
   } catch {
-    // Ignore quota/private-mode storage errors
+    // Ignore quota/private-mode errors
   }
 }
 
 /**
- * Creates a reactive command-driven game store.
+ * Pure timestamp-based simulation step for all cities.
+ * Handles offline catch-up for resource production, building queues, and recruitment queues.
+ */
+export function tickState(state, now = Date.now()) {
+  const rawDt = (now - state.lastTickAt) / 1000;
+  if (rawDt <= 0) {
+    return { completedBuilds: [], trainedUnits: [], questUnlocked: false };
+  }
+
+  const dt = Math.min(rawDt, 86400);
+  state.lastTickAt = now;
+
+  const completedBuilds = [];
+  const trainedUnits = [];
+
+  for (const city of Object.values(state.cities)) {
+    applyProduction(city, dt);
+
+    // Process build queue
+    while (city.buildQueue.length > 0 && city.buildQueue[0].finishesAt <= now) {
+      const done = city.buildQueue.shift();
+      city.buildings[done.buildingId].level = done.targetLevel;
+      completedBuilds.push({ cityId: city.id, ...done });
+    }
+
+    // Process land recruitment queue (timestamp-driven, unit-by-unit catch-up)
+    while (city.recruitQueue.length > 0) {
+      const order = city.recruitQueue[0];
+      const unitMs = order.unitTimeSec * 1000;
+      let spawned = 0;
+
+      while (order.remaining > 0 && order.nextUnitAt <= now) {
+        city.units[order.unitId] = (city.units[order.unitId] || 0) + 1;
+        order.remaining -= 1;
+        spawned += 1;
+        order.nextUnitAt += unitMs;
+      }
+
+      if (spawned > 0) {
+        trainedUnits.push({ cityId: city.id, unitId: order.unitId, count: spawned });
+      }
+
+      if (order.remaining <= 0) {
+        city.recruitQueue.shift();
+      } else {
+        break;
+      }
+    }
+  }
+
+  const questUnlocked = evaluateQuests(state);
+  return { completedBuilds, trainedUnits, questUnlocked };
+}
+
+/**
+ * Pure action/command processor — usable on both client store and authoritative Node server.
+ */
+export function applyAction(state, action, now = Date.now()) {
+  if (!action || !action.type) return { ok: false, error: "Invalid action" };
+
+  tickState(state, now);
+  const city = resolveCity(state, action.cityId);
+  if (!city) return { ok: false, error: "Unknown city" };
+
+  if (action.type === "upgrade") {
+    const buildingId = action.building;
+    const def = BUILDING_DEFS[buildingId];
+    if (!def) return { ok: false, error: "Unknown building" };
+
+    if (city.buildQueue.length >= MAX_BUILD_QUEUE) {
+      return { ok: false, error: `Build queue full (max ${MAX_BUILD_QUEUE})` };
+    }
+
+    const currentEffective = getEffectiveLevel(city, buildingId);
+    const targetLevel = currentEffective + 1;
+    if (targetLevel > def.maxLevel) {
+      return { ok: false, error: "Already at maximum level" };
+    }
+
+    const cost = getUpgradeCost(city, buildingId, targetLevel);
+    if (!canAfford(city.resources, cost)) {
+      return { ok: false, error: "Not enough resources" };
+    }
+
+    const pop = getPopulationStats(city);
+    if (cost.pop > pop.free) {
+      return { ok: false, error: "Not enough population — upgrade Farm" };
+    }
+
+    city.resources.wood -= cost.wood;
+    city.resources.stone -= cost.stone;
+    city.resources.silver -= cost.silver;
+
+    const lastFinish =
+      city.buildQueue.length > 0
+        ? city.buildQueue[city.buildQueue.length - 1].finishesAt
+        : now;
+    const startedAt = Math.max(now, lastFinish);
+    const finishesAt = startedAt + cost.durationSec * 1000;
+
+    const entry = {
+      buildingId,
+      targetLevel,
+      startedAt,
+      finishesAt,
+      durationSec: cost.durationSec,
+      cost,
+    };
+    city.buildQueue.push(entry);
+    return { ok: true, entry };
+  }
+
+  if (action.type === "cancelUpgrade") {
+    const idx = action.index;
+    if (idx < 0 || idx >= city.buildQueue.length) {
+      return { ok: false, error: "Invalid queue index" };
+    }
+    const [removed] = city.buildQueue.splice(idx, 1);
+    const cap = getStorageCap(city);
+    city.resources.wood = Math.min(cap, city.resources.wood + Math.round(removed.cost.wood * 0.8));
+    city.resources.stone = Math.min(cap, city.resources.stone + Math.round(removed.cost.stone * 0.8));
+    city.resources.silver = Math.min(cap, city.resources.silver + Math.round(removed.cost.silver * 0.8));
+
+    let cursor = now;
+    for (const item of city.buildQueue) {
+      if (item.startedAt > cursor) {
+        item.startedAt = cursor;
+        item.finishesAt = cursor + item.durationSec * 1000;
+      }
+      cursor = item.finishesAt;
+    }
+    return { ok: true, removed };
+  }
+
+  if (action.type === "recruit") {
+    const unitId = action.unit;
+    const count = Math.floor(Number(action.count) || 1);
+    const def = UNIT_DEFS[unitId];
+    if (!def || def.category !== "land") {
+      return { ok: false, error: "Unknown land unit" };
+    }
+    if (count < 1 || count > 50) {
+      return { ok: false, error: "Invalid recruit count" };
+    }
+    const barracksLvl = city.buildings.barracks?.level ?? 0;
+    if (barracksLvl < def.minBarracks) {
+      return { ok: false, error: `Requires Barracks Lv. ${def.minBarracks}` };
+    }
+    if (city.recruitQueue.length >= MAX_RECRUIT_QUEUE) {
+      return { ok: false, error: `Barracks queue full (max ${MAX_RECRUIT_QUEUE})` };
+    }
+
+    const totalCost = getRecruitCost(unitId, count);
+    if (!canAfford(city.resources, totalCost)) {
+      return { ok: false, error: "Not enough resources" };
+    }
+    const pop = getPopulationStats(city);
+    if (totalCost.pop > pop.free) {
+      return { ok: false, error: "Not enough free population — upgrade Farm" };
+    }
+
+    city.resources.wood -= totalCost.wood;
+    city.resources.stone -= totalCost.stone;
+    city.resources.silver -= totalCost.silver;
+
+    const unitTimeSec = getRecruitTimeSec(city, unitId);
+    const lastFinish =
+      city.recruitQueue.length > 0
+        ? city.recruitQueue[city.recruitQueue.length - 1].finishesAt
+        : now;
+    const startedAt = Math.max(now, lastFinish);
+    const nextUnitAt = startedAt + unitTimeSec * 1000;
+    const finishesAt = startedAt + unitTimeSec * count * 1000;
+
+    const order = {
+      unitId,
+      totalCount: count,
+      remaining: count,
+      unitTimeSec,
+      startedAt,
+      nextUnitAt,
+      finishesAt,
+      unitCost: def.cost,
+    };
+    city.recruitQueue.push(order);
+    return { ok: true, order };
+  }
+
+  if (action.type === "cancelRecruit") {
+    const idx = action.index;
+    if (idx < 0 || idx >= city.recruitQueue.length) {
+      return { ok: false, error: "Invalid recruit queue index" };
+    }
+    const [removed] = city.recruitQueue.splice(idx, 1);
+    const cap = getStorageCap(city);
+    const rem = removed.remaining;
+    city.resources.wood = Math.min(cap, city.resources.wood + Math.round(removed.unitCost.wood * rem * 0.8));
+    city.resources.stone = Math.min(cap, city.resources.stone + Math.round(removed.unitCost.stone * rem * 0.8));
+    city.resources.silver = Math.min(cap, city.resources.silver + Math.round(removed.unitCost.silver * rem * 0.8));
+
+    let cursor = now;
+    for (const item of city.recruitQueue) {
+      if (item.startedAt > cursor) {
+        item.startedAt = cursor;
+        item.nextUnitAt = cursor + item.unitTimeSec * 1000;
+        item.finishesAt = cursor + item.unitTimeSec * item.remaining * 1000;
+      }
+      cursor = item.finishesAt;
+    }
+    return { ok: true, removed };
+  }
+
+  if (action.type === "claimQuest") {
+    const def = QUEST_DEFS.find((q) => q.id === action.questId);
+    if (!def) return { ok: false, error: "Unknown quest" };
+    const qState = state.quests[def.id];
+    if (!qState || !qState.completed || qState.claimed) {
+      return { ok: false, error: "Quest is not ready to claim" };
+    }
+    qState.claimed = true;
+    const cap = getStorageCap(city);
+    city.resources.wood = Math.min(cap, city.resources.wood + def.reward.wood);
+    city.resources.stone = Math.min(cap, city.resources.stone + def.reward.stone);
+    city.resources.silver = Math.min(cap, city.resources.silver + def.reward.silver);
+    return { ok: true, reward: def.reward };
+  }
+
+  if (action.type === "reset") {
+    const fresh = createInitialState(now);
+    for (const k of Object.keys(state)) delete state[k];
+    Object.assign(state, fresh);
+    return { ok: true };
+  }
+
+  return { ok: false, error: `Unhandled action: ${action.type}` };
+}
+
+/**
+ * Reactive store wrapper around the pure state & applyAction / tickState functions.
  */
 export function createGameStore(initialState = loadState()) {
-  let state = initialState;
+  const state = initialState;
   const listeners = new Set();
   let lastSavedAt = 0;
 
   function emit(event = { type: "update" }) {
-    for (const fn of listeners) {
-      fn(state, event);
-    }
+    for (const fn of listeners) fn(state, event);
   }
 
   function persist(force = false, now = Date.now()) {
@@ -107,152 +437,24 @@ export function createGameStore(initialState = loadState()) {
   }
 
   function tick(now = Date.now()) {
-    const rawDt = (now - state.lastTickAt) / 1000;
-    if (rawDt <= 0) return { completedBuilds: [], questUnlocked: false };
-
-    // Clamp offline catch-up to 24 hours
-    const dt = Math.min(rawDt, 86400);
-    state.lastTickAt = now;
-
-    applyProduction(state, dt);
-
-    const completedBuilds = [];
-    while (state.buildQueue.length > 0 && state.buildQueue[0].finishesAt <= now) {
-      const done = state.buildQueue.shift();
-      state.buildings[done.buildingId].level = done.targetLevel;
-      completedBuilds.push(done);
-    }
-
-    const questUnlocked = evaluateQuests(state);
-
-    if (completedBuilds.length > 0 || questUnlocked) {
+    const res = tickState(state, now);
+    if (res.completedBuilds.length > 0 || res.trainedUnits.length > 0 || res.questUnlocked) {
       persist(true, now);
-      emit({ type: "milestone", completedBuilds, questUnlocked });
+      emit({ type: "milestone", ...res });
     } else {
       persist(false, now);
       emit({ type: "tick" });
     }
-
-    return { completedBuilds, questUnlocked };
+    return res;
   }
 
-  /**
-   * Action/command dispatcher:
-   * - { type: 'upgrade', building: 'farm' }
-   * - { type: 'cancelUpgrade', index: 0 }
-   * - { type: 'claimQuest', questId: 'q_timber_2' }
-   * - { type: 'reset' }
-   */
   function dispatch(action, now = Date.now()) {
-    if (!action || !action.type) return { ok: false, error: "Invalid action" };
-
-    // Bring simulation up to date before validating commands
-    tick(now);
-
-    if (action.type === "upgrade") {
-      const buildingId = action.building;
-      const def = BUILDING_DEFS[buildingId];
-      if (!def) return { ok: false, error: "Unknown building" };
-
-      if (state.buildQueue.length >= MAX_BUILD_QUEUE) {
-        return { ok: false, error: `Build queue full (max ${MAX_BUILD_QUEUE})` };
-      }
-
-      const currentEffective = getEffectiveLevel(state, buildingId);
-      const targetLevel = currentEffective + 1;
-      if (targetLevel > def.maxLevel) {
-        return { ok: false, error: "Already at maximum level" };
-      }
-
-      const cost = getUpgradeCost(state, buildingId, targetLevel);
-      if (!canAfford(state.resources, cost)) {
-        return { ok: false, error: "Not enough resources" };
-      }
-
-      const pop = getPopulationStats(state);
-      if (cost.pop > pop.free) {
-        return { ok: false, error: "Not enough population — upgrade Farm" };
-      }
-
-      state.resources.wood -= cost.wood;
-      state.resources.stone -= cost.stone;
-      state.resources.silver -= cost.silver;
-
-      const lastFinish =
-        state.buildQueue.length > 0
-          ? state.buildQueue[state.buildQueue.length - 1].finishesAt
-          : now;
-      const startedAt = Math.max(now, lastFinish);
-      const finishesAt = startedAt + cost.durationSec * 1000;
-
-      const entry = {
-        buildingId,
-        targetLevel,
-        startedAt,
-        finishesAt,
-        durationSec: cost.durationSec,
-        cost,
-      };
-      state.buildQueue.push(entry);
-
+    const res = applyAction(state, action, now);
+    if (res.ok) {
       persist(true, now);
-      emit({ type: "action", action, entry });
-      return { ok: true, entry };
+      emit({ type: "action", action, result: res });
     }
-
-    if (action.type === "cancelUpgrade") {
-      const idx = action.index;
-      if (idx < 0 || idx >= state.buildQueue.length) {
-        return { ok: false, error: "Invalid queue index" };
-      }
-      const [removed] = state.buildQueue.splice(idx, 1);
-      const cap = getStorageCap(state);
-      // Refund 80% of resources
-      state.resources.wood = Math.min(cap, state.resources.wood + Math.round(removed.cost.wood * 0.8));
-      state.resources.stone = Math.min(cap, state.resources.stone + Math.round(removed.cost.stone * 0.8));
-      state.resources.silver = Math.min(cap, state.resources.silver + Math.round(removed.cost.silver * 0.8));
-
-      // Reschedule remaining queued items sequentially
-      let cursor = now;
-      for (const item of state.buildQueue) {
-        if (item.startedAt > cursor) {
-          item.startedAt = cursor;
-          item.finishesAt = cursor + item.durationSec * 1000;
-        }
-        cursor = item.finishesAt;
-      }
-
-      persist(true, now);
-      emit({ type: "action", action, removed });
-      return { ok: true, removed };
-    }
-
-    if (action.type === "claimQuest") {
-      const def = QUEST_DEFS.find((q) => q.id === action.questId);
-      if (!def) return { ok: false, error: "Unknown quest" };
-      const qState = state.quests[def.id];
-      if (!qState || !qState.completed || qState.claimed) {
-        return { ok: false, error: "Quest is not ready to claim" };
-      }
-      qState.claimed = true;
-      const cap = getStorageCap(state);
-      state.resources.wood = Math.min(cap, state.resources.wood + def.reward.wood);
-      state.resources.stone = Math.min(cap, state.resources.stone + def.reward.stone);
-      state.resources.silver = Math.min(cap, state.resources.silver + def.reward.silver);
-
-      persist(true, now);
-      emit({ type: "action", action, quest: def });
-      return { ok: true, reward: def.reward };
-    }
-
-    if (action.type === "reset") {
-      state = createInitialState(now);
-      persist(true, now);
-      emit({ type: "reset" });
-      return { ok: true };
-    }
-
-    return { ok: false, error: `Unhandled action: ${action.type}` };
+    return res;
   }
 
   function subscribe(fn) {

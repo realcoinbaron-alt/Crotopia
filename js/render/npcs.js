@@ -1,5 +1,7 @@
 import * as THREE from "three";
 import { BUILDING_LOCATIONS, getIslandHeight } from "./island.js";
+import { getTotalArmyCount } from "../game/production.js";
+import { getActiveCity } from "../game/state.js";
 
 const MAT = {
   skin: new THREE.MeshStandardMaterial({ color: 0xe6b892, roughness: 0.85 }),
@@ -212,12 +214,18 @@ export function createNPCsManager(scene) {
   });
 
   function sync(state) {
-    const barracksLvl = state.buildings.barracks?.level ?? 0;
-    const desired = Math.min(8, 3 + barracksLvl);
+    const city = getActiveCity(state);
+    const army = getTotalArmyCount(city, "land");
+    // Reflect army size visibly on the island (1..12 patrolling Hoplites, capped for mobile FPS)
+    const desired = army <= 0 ? 0 : Math.min(12, Math.max(1, army <= 6 ? army : 6 + Math.floor((army - 6) / 3)));
     while (soldiers.length < desired) {
       const bx = BUILDING_LOCATIONS.barracks.x + (Math.random() - 0.5) * 4;
       const bz = BUILDING_LOCATIONS.barracks.z + 2.2;
       spawnSoldier(bx, bz);
+    }
+    while (soldiers.length > desired) {
+      const removed = soldiers.pop();
+      root.remove(removed.rig.root);
     }
   }
 

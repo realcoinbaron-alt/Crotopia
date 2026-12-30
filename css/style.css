@@ -625,3 +625,128 @@ html, body {
     font-size: 9.5px;
   }
 }
+
+/* Stage 1: Army Roster & Barracks Recruitment */
+.army-fab {
+  position: fixed;
+  bottom: max(14px, env(safe-area-inset-bottom));
+  right: max(12px, env(safe-area-inset-right));
+  z-index: 19;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 44px;
+  padding: 8px 14px;
+  border-radius: 999px;
+  background: var(--bg-navy);
+  color: var(--text-light);
+  border: 1.5px solid var(--border-gold);
+  font-size: 13px;
+  font-weight: 800;
+  cursor: pointer;
+  box-shadow: var(--shadow-soft);
+}
+
+.army-fab:active {
+  transform: scale(0.96);
+}
+
+.roster-strip {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.roster-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 5px 9px;
+  border-radius: 9px;
+  background: var(--bg-panel-alt);
+  border: 1px solid var(--border-gold-dim);
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.unit-card {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 10px 12px;
+  background: var(--bg-panel-alt);
+  border: 1px solid var(--border-gold-dim);
+  border-radius: var(--radius-sm);
+}
+
+.unit-card-top {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 8px;
+}
+
+.unit-stats-line {
+  font-size: 11px;
+  color: var(--text-muted);
+  display: flex;
+  flex-wrap: wrap;
+  gap: 7px;
+}
+
+.unit-actions {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+}
+
+.btn-train {
+  min-height: 36px;
+  padding: 6px 10px;
+  border: none;
+  border-radius: 8px;
+  background: linear-gradient(180deg, #d7a645, #a97822);
+  color: #1c1409;
+  font-size: 12px;
+  font-weight: 800;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.btn-train:disabled {
+  opacity: 0.42;
+  cursor: not-allowed;
+}
+
+.badge-locked {
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--accent-red);
+  background: rgba(181, 56, 46, 0.12);
+  padding: 4px 8px;
+  border-radius: 7px;
+  white-space: nowrap;
+}
+
+.tab-bar {
+  display: flex;
+  gap: 6px;
+}
+
+.tab-btn {
+  flex: 1;
+  min-height: 38px;
+  border-radius: 9px;
+  border: 1.5px solid var(--border-gold-dim);
+  background: transparent;
+  color: var(--text-dark);
+  font-size: 13px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.tab-btn.active {
+  background: #142f4d;
+  color: #f8f2e4;
+  border-color: var(--border-gold);
+}

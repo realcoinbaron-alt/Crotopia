@@ -1,10 +1,13 @@
 import {
   BUILDING_DEFS,
+  UNIT_DEFS,
   getPopulationStats,
   getProductionRates,
   getStorageCap,
+  getTotalArmyCount,
 } from "../game/production.js";
 import { getActiveQuest } from "../game/quests.js";
+import { getActiveCity } from "../game/state.js";
 
 function formatTimeLeft(ms) {
   const sec = Math.max(0, Math.ceil(ms / 1000));
@@ -15,9 +18,9 @@ function formatTimeLeft(ms) {
 }
 
 /**
- * Manages the top resource HUD, compact active quest widget, build queue pill, and toasts.
+ * Manages the top resource HUD, active quest widget, build/recruit queue pill, army button, and toasts.
  */
-export function createHud(store, { onOpenSenate } = {}) {
+export function createHud(store, { onOpenSenate, onOpenBarracks } = {}) {
   const elWood = document.getElementById("res-wood");
   const elStone = document.getElementById("res-stone");
   const elSilver = document.getElementById("res-silver");
@@ -30,6 +33,16 @@ export function createHud(store, { onOpenSenate } = {}) {
   const elQueuePill = document.getElementById("queue-pill");
   const elToasts = document.getElementById("toast-container");
 
+  // Create Army Roster FAB (bottom-right, touch-friendly)
+  let elArmyFab = document.getElementById("army-fab");
+  if (!elArmyFab) {
+    elArmyFab = document.createElement("button");
+    elArmyFab.id = "army-fab";
+    elArmyFab.className = "army-fab";
+    elArmyFab.setAttribute("aria-label", "Open Army & Barracks");
+    document.getElementById("game-root").appendChild(elArmyFab);
+  }
+
   let questCollapsed = false;
   let lastQuestSignature = "";
 
@@ -38,9 +51,7 @@ export function createHud(store, { onOpenSenate } = {}) {
     toast.className = "toast";
     toast.textContent = message;
     elToasts.appendChild(toast);
-    setTimeout(() => {
-      toast.remove();
-    }, 2800);
+    setTimeout(() => toast.remove(), 2800);
   }
 
   function renderQuest(state) {
@@ -109,17 +120,28 @@ export function createHud(store, { onOpenSenate } = {}) {
   });
 
   elQueuePill.addEventListener("click", () => {
-    if (typeof onOpenSenate === "function") onOpenSenate();
+    const city = getActiveCity(store.getState());
+    if (city.buildQueue.length > 0) {
+      onOpenSenate?.();
+    } else if (city.recruitQueue.length > 0) {
+      onOpenBarracks?.();
+    }
+  });
+
+  elArmyFab.addEventListener("click", () => {
+    onOpenBarracks?.();
   });
 
   function render(state, now = Date.now()) {
-    const rates = getProductionRates(state);
-    const pop = getPopulationStats(state);
-    const cap = getStorageCap(state);
+    const city = getActiveCity(state);
+    const rates = getProductionRates(city);
+    const pop = getPopulationStats(city);
+    const cap = getStorageCap(city);
+    const armyCount = getTotalArmyCount(city, "land");
 
-    elWood.textContent = Math.floor(state.resources.wood).toLocaleString();
-    elStone.textContent = Math.floor(state.resources.stone).toLocaleString();
-    elSilver.textContent = Math.floor(state.resources.silver).toLocaleString();
+    elWood.textContent = Math.floor(city.resources.wood).toLocaleString();
+    elStone.textContent = Math.floor(city.resources.stone).toLocaleString();
+    elSilver.textContent = Math.floor(city.resources.silver).toLocaleString();
 
     elRateWood.textContent = `+${rates.perMin.wood}/m`;
     elRateStone.textContent = `+${rates.perMin.stone}/m`;
@@ -128,18 +150,29 @@ export function createHud(store, { onOpenSenate } = {}) {
     elPop.textContent = `${pop.used}/${pop.max}`;
     elStorage.textContent = `Cap ${cap}`;
 
+    elArmyFab.textContent = `⚔️ ${armyCount}`;
+
     renderQuest(state);
 
-    if (state.buildQueue.length > 0) {
-      const current = state.buildQueue[0];
+    if (city.buildQueue.length > 0) {
+      const current = city.buildQueue[0];
       const def = BUILDING_DEFS[current.buildingId];
       const left = formatTimeLeft(current.finishesAt - now);
       elQueuePill.classList.remove("hidden");
       elQueuePill.innerHTML = `
         <span class="queue-dot"></span>
         <span>${def.icon} ${def.name} Lv.${current.targetLevel} · ${left}${
-        state.buildQueue.length > 1 ? ` (+${state.buildQueue.length - 1})` : ""
+        city.buildQueue.length > 1 ? ` (+${city.buildQueue.length - 1})` : ""
       }</span>
+      `;
+    } else if (city.recruitQueue.length > 0) {
+      const current = city.recruitQueue[0];
+      const uDef = UNIT_DEFS[current.unitId];
+      const left = formatTimeLeft(current.nextUnitAt - now);
+      elQueuePill.classList.remove("hidden");
+      elQueuePill.innerHTML = `
+        <span class="queue-dot"></span>
+        <span>${uDef.icon} ${uDef.name} ×${current.remaining} · ${left}</span>
       `;
     } else {
       elQueuePill.classList.add("hidden");

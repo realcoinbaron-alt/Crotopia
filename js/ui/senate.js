@@ -5,6 +5,8 @@ import {
   NAVAL_UNIT_ORDER,
   UNIT_DEFS,
   canAfford,
+  checkBuildingRequirements,
+  getCaveCap,
   getEffectiveLevel,
   getPopulationStats,
   getRecruitCost,
@@ -174,9 +176,10 @@ export function createSenateUI(store, { onClose, showToast } = {}) {
     const isMax = nextLvl > def.maxLevel;
     const cost = isMax ? null : getUpgradeCost(city, buildingId, nextLvl);
     const pop = getPopulationStats(city);
+    const req = checkBuildingRequirements(city, buildingId);
     const queueFull = city.buildQueue.length >= MAX_BUILD_QUEUE;
     const affordable =
-      !isMax && !queueFull && canAfford(city.resources, cost) && pop.free >= cost.pop;
+      !isMax && req.met && !queueFull && canAfford(city.resources, cost) && pop.free >= cost.pop;
 
     return `
       <p class="building-desc">${def.description}</p>
@@ -190,6 +193,22 @@ export function createSenateUI(store, { onClose, showToast } = {}) {
           <div class="stat-value">${isMax ? "Max Level" : def.effectSummary(nextLvl)}</div>
         </div>
       </div>
+      ${
+        buildingId === "cave" && curLvl > 0
+          ? `<div class="queue-section">
+              <div class="section-label">Hidden Vault: 🪙 ${city.caveSilver || 0} / ${getCaveCap(city) === Infinity ? "∞" : getCaveCap(city)}</div>
+              <div class="popup-actions">
+                <button class="btn-train" data-store-cave="100">Hide +100 🪙</button>
+                <button class="btn-train" data-store-cave="500">Hide +500 🪙</button>
+              </div>
+            </div>`
+          : ""
+      }
+      ${
+        !req.met
+          ? `<div class="badge-locked">Requires: ${req.missing.map((m) => `${m.name} Lv.${m.need}`).join(", ")}</div>`
+          : ""
+      }
       ${renderBuildQueueSection(city, now)}
       ${
         isMax
@@ -452,8 +471,9 @@ export function createSenateUI(store, { onClose, showToast } = {}) {
       const nextLvl = effLvl + 1;
       const isMax = nextLvl > def.maxLevel;
       const cost = isMax ? null : getUpgradeCost(city, id, nextLvl);
+      const req = checkBuildingRequirements(city, id);
       const canDo =
-        !isMax && !queueFull && canAfford(city.resources, cost) && pop.free >= cost.pop;
+        !isMax && req.met && !queueFull && canAfford(city.resources, cost) && pop.free >= cost.pop;
 
       return `
         <div class="senate-row">
@@ -471,6 +491,8 @@ export function createSenateUI(store, { onClose, showToast } = {}) {
             ${
               isMax
                 ? `<span class="senate-row-lvl">MAX</span>`
+                : !req.met
+                ? `<span class="badge-locked">${req.missing.map((m) => `${m.name} ${m.need}`).join(", ")}</span>`
                 : `<button class="btn-upgrade-sm" data-upgrade="${id}" ${canDo ? "" : "disabled"}>
                     ${curLvl === 0 ? "Build" : `Lv. ${nextLvl}`}
                   </button>`
@@ -595,6 +617,18 @@ export function createSenateUI(store, { onClose, showToast } = {}) {
       if (res.ok) {
         showToast?.("Upgrade cancelled (80% refunded)");
         render(store.getState());
+      }
+      return;
+    }
+    const caveBtn = e.target.closest("[data-store-cave]");
+    if (caveBtn) {
+      const amount = Number(caveBtn.getAttribute("data-store-cave"));
+      const res = store.dispatch({ type: "storeCaveSilver", amount });
+      if (res.ok) {
+        showToast?.(`🕳️ Hid ${res.stored} silver in the Cave!`);
+        render(store.getState());
+      } else {
+        showToast?.(res.error);
       }
       return;
     }

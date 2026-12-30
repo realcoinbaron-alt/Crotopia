@@ -36,7 +36,7 @@ export function getStorageCap(stateOrCity) {
   const senateLvl = city.buildings.senate?.level ?? 1;
   const farmLvl = city.buildings.farm?.level ?? 1;
   const warehouseLvl = city.buildings.warehouse?.level ?? 0;
-  return 1000 + senateLvl * 400 + farmLvl * 150 + warehouseLvl * 800;
+  return 1000 + senateLvl * 400 + farmLvl * 150 + warehouseLvl * 900;
 }
 
 export function getTotalArmyCount(stateOrCity, category = "land") {
@@ -164,6 +164,28 @@ export function getRecruitCost(unitId, count = 1) {
     silver: def.cost.silver * n,
     pop: def.pop * n,
   };
+}
+
+export function checkBuildingRequirements(stateOrCity, buildingId) {
+  const city = resolveCity(stateOrCity);
+  const def = BUILDING_DEFS[buildingId];
+  if (!def || !def.requires) return { met: true, missing: [] };
+  const missing = [];
+  for (const [reqId, reqLvl] of Object.entries(def.requires)) {
+    const have = city.buildings[reqId]?.level ?? 0;
+    if (have < reqLvl) {
+      missing.push({ id: reqId, name: BUILDING_DEFS[reqId]?.name || reqId, need: reqLvl, have });
+    }
+  }
+  return { met: missing.length === 0, missing };
+}
+
+export function getCaveCap(stateOrCity) {
+  const city = resolveCity(stateOrCity);
+  const lvl = city.buildings.cave?.level ?? 0;
+  if (lvl <= 0) return 0;
+  if (lvl >= 10) return Infinity;
+  return lvl * 1000;
 }
 
 export function canAfford(resources, cost) {

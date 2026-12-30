@@ -8,6 +8,8 @@ import { UNIT_DEFS, createEmptyUnits } from "./data/units.js";
 import {
   applyProduction,
   canAfford,
+  checkBuildingRequirements,
+  getCaveCap,
   getEffectiveLevel,
   getPopulationStats,
   getRecruitCost,
@@ -21,7 +23,7 @@ import { QUEST_DEFS, evaluateQuests } from "./quests.js";
 
 export const STORAGE_KEY = "crotopia_state";
 export const LEGACY_STORAGE_KEY = "grepolis_polis_state_v1";
-export const STATE_VERSION = 3;
+export const STATE_VERSION = 4;
 export const MAX_BUILD_QUEUE = 2;
 export const MAX_RECRUIT_QUEUE = 4;
 
@@ -47,6 +49,7 @@ export function createCityState(id = "city_1", name = "Crotopia") {
     units,
     recruitQueue: [],
     navalQueue: [],
+    caveSilver: 0,
   };
 }
 
@@ -135,6 +138,7 @@ export function migrate(raw, now = Date.now()) {
     city.units = { ...createEmptyUnits(), ...(city.units || {}) };
     city.recruitQueue = Array.isArray(city.recruitQueue) ? city.recruitQueue : [];
     city.navalQueue = Array.isArray(city.navalQueue) ? city.navalQueue : [];
+    city.caveSilver = Number(city.caveSilver) || 0;
   }
 
   data.quests = data.quests || {};
@@ -247,6 +251,12 @@ export function applyAction(state, action, now = Date.now()) {
     const buildingId = action.building;
     const def = BUILDING_DEFS[buildingId];
     if (!def) return { ok: false, error: "Unknown building" };
+
+    const req = checkBuildingRequirements(city, buildingId);
+    if (!req.met) {
+      const msg = req.missing.map((m) => `${m.name} Lv.${m.need}`).join(", ");
+      return { ok: false, error: `Requires ${msg}` };
+    }
 
     if (city.buildQueue.length >= MAX_BUILD_QUEUE) {
       return { ok: false, error: `Build queue full (max ${MAX_BUILD_QUEUE})` };
@@ -464,6 +474,20 @@ export function applyAction(state, action, now = Date.now()) {
       cursor = item.finishesAt;
     }
     return { ok: true, removed };
+  }
+
+  if (action.type === "storeCaveSilver") {
+    const amount = Math.floor(Number(action.amount) || 0);
+    const cap = getCaveCap(city);
+    if (cap <= 0) return { ok: false, error: "Build a Cave first" };
+    if (amount <= 0) return { ok: false, error: "Invalid silver amount" };
+    if (city.resources.silver < amount) return { ok: false, error: "Not enough silver" };
+    const space = cap === Infinity ? amount : Math.max(0, cap - city.caveSilver);
+    if (space <= 0) return { ok: false, error: "Cave is full — upgrade Cave" };
+    const stored = Math.min(amount, space);
+    city.resources.silver -= stored;
+    city.caveSilver += stored;
+    return { ok: true, stored, total: city.caveSilver };
   }
 
   if (action.type === "claimQuest") {

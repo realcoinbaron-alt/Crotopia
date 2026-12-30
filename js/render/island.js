@@ -112,6 +112,12 @@ export const BUILDING_LOCATIONS = {
   farm: { x: 13.5, z: 5.5, rotY: -0.6 },
   barracks: { x: -5.5, z: 9.5, rotY: 0.25 },
   harbor: { x: 2.5, z: 18.8, rotY: 0.08, waterLevel: true },
+  warehouse: { x: 6.5, z: 2.5, rotY: -0.3 },
+  academy: { x: 4.2, z: -10.8, rotY: -0.15 },
+  marketplace: { x: -6.2, z: 1.5, rotY: 0.35 },
+  wall: { x: 1.8, z: 13.0, rotY: 0.06 },
+  cave: { x: -3.5, z: -13.2, rotY: 0.2 },
+  tower: { x: -12.5, z: 13.2, rotY: 0.45 },
 };
 
 /**

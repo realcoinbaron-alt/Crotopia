@@ -1,6 +1,5 @@
 /**
- * Pure building data table.
- * All balance numbers live here so client & server share one source of truth.
+ * Pure building data table (13 Greek Polis buildings with prerequisites).
  */
 
 export const BUILDING_ORDER = [
@@ -9,8 +8,14 @@ export const BUILDING_ORDER = [
   "quarry",
   "harbor",
   "farm",
-  "temple",
+  "warehouse",
   "barracks",
+  "temple",
+  "academy",
+  "marketplace",
+  "wall",
+  "cave",
+  "tower",
 ];
 
 export const BUILDING_DEFS = {
@@ -91,20 +96,21 @@ export const BUILDING_DEFS = {
     baseTimeSec: 8,
     effectSummary: (lvl) => `${60 + lvl * 45} max population`,
   },
-  temple: {
-    id: "temple",
-    name: "Temple",
-    icon: "⚡",
-    maxLevel: 25,
-    startLevel: 1,
-    requires: {},
+  warehouse: {
+    id: "warehouse",
+    name: "Warehouse",
+    icon: "🏺",
+    maxLevel: 30,
+    startLevel: 0,
+    requires: { senate: 1 },
     description:
-      "Dedicated to the Olympian gods. Divine favor blesses resource production and grants mighty spells.",
-    baseCost: { wood: 80, stone: 100, silver: 90 },
-    costGrowth: 1.56,
-    basePop: 5,
-    baseTimeSec: 13,
-    effectSummary: (lvl) => `+${lvl * 6}% resource output`,
+      "Amphora vaults expand your city storage capacity and shield a portion of goods from raiders.",
+    baseCost: { wood: 60, stone: 70, silver: 35 },
+    costGrowth: 1.45,
+    basePop: 0,
+    baseTimeSec: 9,
+    effectSummary: (lvl) =>
+      lvl === 0 ? "Unbuilt — +900 storage/lvl" : `+${lvl * 900} storage · ${lvl * 100} raid-safe`,
   },
   barracks: {
     id: "barracks",
@@ -123,5 +129,104 @@ export const BUILDING_DEFS = {
       lvl === 0
         ? "Unbuilt — construct to train land troops"
         : `-${Math.min(45, (lvl - 1) * 3)}% troop train time`,
+  },
+  temple: {
+    id: "temple",
+    name: "Temple",
+    icon: "⚡",
+    maxLevel: 25,
+    startLevel: 1,
+    requires: {},
+    description:
+      "Dedicated to the Olympian gods. Divine favor blesses resource production and grants mighty spells.",
+    baseCost: { wood: 80, stone: 100, silver: 90 },
+    costGrowth: 1.56,
+    basePop: 5,
+    baseTimeSec: 13,
+    effectSummary: (lvl) => `+${lvl * 6}% resource output`,
+  },
+  academy: {
+    id: "academy",
+    name: "Academy",
+    icon: "📜",
+    maxLevel: 20,
+    startLevel: 0,
+    requires: { senate: 2, farm: 2 },
+    description:
+      "Greek scholars study military tactics, shipbuilding, and civic sciences, unlocking technologies.",
+    baseCost: { wood: 130, stone: 120, silver: 110 },
+    costGrowth: 1.55,
+    basePop: 4,
+    baseTimeSec: 14,
+    effectSummary: (lvl) =>
+      lvl === 0 ? "Unbuilt — unlocks Research Tree" : `${lvl * 4} research points`,
+  },
+  marketplace: {
+    id: "marketplace",
+    name: "Marketplace",
+    icon: "⚖️",
+    maxLevel: 20,
+    startLevel: 0,
+    requires: { senate: 2, warehouse: 1 },
+    description:
+      "Bustling agora where merchants exchange wood, stone, and silver with neighboring cities.",
+    baseCost: { wood: 110, stone: 95, silver: 100 },
+    costGrowth: 1.5,
+    basePop: 3,
+    baseTimeSec: 12,
+    effectSummary: (lvl) =>
+      lvl === 0 ? "Unbuilt — enables inter-city trade" : `${lvl * 500} trade capacity`,
+  },
+  wall: {
+    id: "wall",
+    name: "City Wall",
+    icon: "🧱",
+    maxLevel: 25,
+    startLevel: 0,
+    requires: { senate: 2, quarry: 2 },
+    description:
+      "Fortified limestone ramparts that dramatically boost your defending garrison against enemy attacks.",
+    baseCost: { wood: 70, stone: 140, silver: 55 },
+    costGrowth: 1.52,
+    basePop: 2,
+    baseTimeSec: 13,
+    effectSummary: (lvl) =>
+      lvl === 0 ? "Unbuilt — +4% city defense/lvl" : `+${lvl * 4}% defense · +${lvl * 10} base def`,
+  },
+  cave: {
+    id: "cave",
+    name: "Cave",
+    icon: "🕳️",
+    maxLevel: 10,
+    startLevel: 0,
+    requires: { senate: 2, quarry: 1 },
+    description:
+      "Hidden mountainside vault to conceal silver coins from plunderers and fund espionage.",
+    baseCost: { wood: 90, stone: 110, silver: 80 },
+    costGrowth: 1.5,
+    basePop: 1,
+    baseTimeSec: 11,
+    effectSummary: (lvl) =>
+      lvl === 0
+        ? "Unbuilt — hides silver from raids"
+        : lvl >= 10
+        ? "Unlimited hidden silver"
+        : `Hides up to ${lvl * 1000} silver`,
+  },
+  tower: {
+    id: "tower",
+    name: "Tower",
+    icon: "🗼",
+    maxLevel: 5,
+    startLevel: 0,
+    requires: { senate: 4, wall: 2 },
+    description:
+      "Commanding coastal watchtower that fortifies your entire garrison by +10% defense per level.",
+    baseCost: { wood: 260, stone: 320, silver: 220 },
+    costGrowth: 1.7,
+    basePop: 10,
+    baseTimeSec: 22,
+    effectSummary: (lvl) =>
+      lvl === 0 ? "Unbuilt — +10% garrison defense/lvl" : `+${lvl * 10}% defensive strength`,
   },
 };

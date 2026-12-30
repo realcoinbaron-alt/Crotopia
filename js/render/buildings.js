@@ -409,6 +409,153 @@ function buildHarbor(level) {
   return g;
 }
 
+
+function buildFoundation(w = 3.6, d = 3.0) {
+  const g = new THREE.Group();
+  const base = new THREE.Mesh(new THREE.BoxGeometry(w, 0.2, d), MAT.stone);
+  base.position.y = 0.1;
+  base.receiveShadow = true;
+  g.add(base);
+  for (const [sx, sz] of [[-w * 0.42, -d * 0.42], [w * 0.42, -d * 0.42], [-w * 0.42, d * 0.42], [w * 0.42, d * 0.42]]) {
+    const stake = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.07, 0.75, 5), MAT.wood);
+    stake.position.set(sx, 0.42, sz);
+    g.add(stake);
+  }
+  return g;
+}
+
+function buildWarehouse(level) {
+  if (level === 0) return buildFoundation(3.8, 3.0);
+  const g = new THREE.Group();
+  const scale = 1 + Math.min(level - 1, 6) * 0.04;
+  const body = new THREE.Mesh(new THREE.BoxGeometry(3.6, 1.85, 2.8), MAT.marbleShade);
+  body.position.y = 0.925;
+  body.castShadow = true;
+  body.receiveShadow = true;
+  const roof = createGableRoof(4.0, 0.95, 3.1, MAT.terracottaDark);
+  roof.position.y = 1.85;
+  g.add(body, roof);
+  // Amphora jars outside
+  for (let i = 0; i < Math.min(4, 1 + level); i++) {
+    const jar = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.22, 0.55, 7), MAT.terracotta);
+    jar.position.set(-1.3 + i * 0.55, 0.28, 1.65);
+    g.add(jar);
+  }
+  g.scale.setScalar(scale);
+  return g;
+}
+
+function buildAcademy(level) {
+  if (level === 0) return buildFoundation(4.0, 3.4);
+  const g = new THREE.Group();
+  const scale = 1 + Math.min(level - 1, 6) * 0.035;
+  const base = new THREE.Mesh(new THREE.BoxGeometry(4.2, 0.35, 3.6), MAT.marbleShade);
+  base.position.y = 0.175;
+  const rotunda = new THREE.Mesh(new THREE.CylinderGeometry(1.55, 1.65, 2.1, 12), MAT.marble);
+  rotunda.position.y = 1.4;
+  rotunda.castShadow = true;
+  const dome = new THREE.Mesh(new THREE.SphereGeometry(1.6, 12, 8, 0, Math.PI * 2, 0, Math.PI * 0.5), MAT.terracotta);
+  dome.position.y = 2.42;
+  dome.castShadow = true;
+  g.add(base, rotunda, dome);
+  for (let i = 0; i < 6; i++) {
+    const ang = (i / 6) * Math.PI * 2;
+    addColumn(g, Math.cos(ang) * 1.75, 0.35, Math.sin(ang) * 1.75, 2.0, 0.1);
+  }
+  if (level >= 3) {
+    const finial = new THREE.Mesh(new THREE.OctahedronGeometry(0.28, 0), MAT.gold);
+    finial.position.y = 4.15;
+    g.add(finial);
+  }
+  g.scale.setScalar(scale);
+  return g;
+}
+
+function buildMarketplace(level) {
+  if (level === 0) return buildFoundation(4.2, 3.4);
+  const g = new THREE.Group();
+  const plaza = new THREE.Mesh(new THREE.BoxGeometry(4.6, 0.22, 3.8), MAT.marbleShade);
+  plaza.position.y = 0.11;
+  plaza.receiveShadow = true;
+  g.add(plaza);
+  const stallMats = [MAT.crimson, MAT.terracotta, MAT.canvas];
+  const stalls = [[-1.3, -0.9], [1.3, -0.9], [-1.3, 0.9], [1.3, 0.9]];
+  const count = Math.min(4, 1 + level);
+  for (let i = 0; i < count; i++) {
+    const [sx, sz] = stalls[i];
+    const table = new THREE.Mesh(new THREE.BoxGeometry(1.3, 0.65, 0.9), MAT.woodLight);
+    table.position.set(sx, 0.5, sz);
+    table.castShadow = true;
+    const canopy = new THREE.Mesh(new THREE.BoxGeometry(1.5, 0.12, 1.1), stallMats[i % stallMats.length]);
+    canopy.position.set(sx, 1.38, sz);
+    canopy.rotation.x = 0.12;
+    canopy.castShadow = true;
+    g.add(table, canopy);
+  }
+  return g;
+}
+
+function buildWall(level) {
+  if (level === 0) return buildFoundation(5.2, 1.2);
+  const g = new THREE.Group();
+  const h = 1.45 + Math.min(level, 10) * 0.16;
+  const wall = new THREE.Mesh(new THREE.BoxGeometry(6.8, h, 0.85), MAT.stone);
+  wall.position.y = h / 2;
+  wall.castShadow = true;
+  wall.receiveShadow = true;
+  g.add(wall);
+  // Gatehouse arch & crenellations
+  const gate = new THREE.Mesh(new THREE.BoxGeometry(1.5, Math.min(h * 0.72, 1.7), 0.95), MAT.wood);
+  gate.position.y = Math.min(h * 0.36, 0.85);
+  g.add(gate);
+  for (let i = -3; i <= 3; i++) {
+    const merlon = new THREE.Mesh(new THREE.BoxGeometry(0.55, 0.38, 0.9), MAT.marbleShade);
+    merlon.position.set(i * 1.0, h + 0.18, 0);
+    g.add(merlon);
+  }
+  return g;
+}
+
+function buildCave(level) {
+  if (level === 0) return buildFoundation(3.0, 2.6);
+  const g = new THREE.Group();
+  const mound = new THREE.Mesh(new THREE.DodecahedronGeometry(1.85, 0), MAT.stone);
+  mound.scale.set(1.25, 0.88, 1.05);
+  mound.position.set(0, 1.0, -0.2);
+  mound.castShadow = true;
+  const entrance = new THREE.Mesh(
+    new THREE.BoxGeometry(1.15, 1.35, 0.6),
+    new THREE.MeshStandardMaterial({ color: 0x1e1a18, roughness: 1 })
+  );
+  entrance.position.set(0, 0.68, 1.25);
+  const lintel = new THREE.Mesh(new THREE.BoxGeometry(1.7, 0.3, 0.75), MAT.marbleShade);
+  lintel.position.set(0, 1.45, 1.3);
+  g.add(mound, entrance, lintel);
+  if (level >= 2) {
+    const chest = new THREE.Mesh(new THREE.BoxGeometry(0.55, 0.38, 0.38), MAT.gold);
+    chest.position.set(1.15, 0.22, 1.35);
+    g.add(chest);
+  }
+  return g;
+}
+
+function buildTower(level) {
+  if (level === 0) return buildFoundation(2.8, 2.8);
+  const g = new THREE.Group();
+  const h = 3.2 + Math.min(level, 5) * 0.55;
+  const shaft = new THREE.Mesh(new THREE.CylinderGeometry(1.05, 1.32, h, 8), MAT.stone);
+  shaft.position.y = h / 2;
+  shaft.castShadow = true;
+  shaft.receiveShadow = true;
+  const top = new THREE.Mesh(new THREE.CylinderGeometry(1.38, 1.15, 0.65, 8), MAT.marbleShade);
+  top.position.y = h + 0.25;
+  const roof = new THREE.Mesh(new THREE.ConeGeometry(1.42, 1.15, 8), MAT.terracotta);
+  roof.position.y = h + 1.1;
+  roof.castShadow = true;
+  g.add(shaft, top, roof);
+  return g;
+}
+
 const BUILDERS = {
   senate: buildSenate,
   temple: buildTemple,
@@ -417,6 +564,12 @@ const BUILDERS = {
   farm: buildFarm,
   barracks: buildBarracks,
   harbor: buildHarbor,
+  warehouse: buildWarehouse,
+  academy: buildAcademy,
+  marketplace: buildMarketplace,
+  wall: buildWall,
+  cave: buildCave,
+  tower: buildTower,
 };
 
 

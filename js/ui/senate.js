@@ -2,12 +2,14 @@ import {
   BUILDING_DEFS,
   BUILDING_ORDER,
   LAND_UNIT_ORDER,
+  NAVAL_UNIT_ORDER,
   UNIT_DEFS,
   canAfford,
   getEffectiveLevel,
   getPopulationStats,
   getRecruitCost,
   getRecruitTimeSec,
+  getShipTimeSec,
   getTotalArmyCount,
   getUpgradeCost,
 } from "../game/production.js";
@@ -52,6 +54,10 @@ export function createSenateUI(store, { onClose, showToast } = {}) {
       openBarracks("recruit");
       return;
     }
+    if (buildingId === "harbor") {
+      openHarbor("ships");
+      return;
+    }
     activeMode = { kind: "building", buildingId };
     backdrop.classList.remove("hidden");
     render(store.getState());
@@ -59,6 +65,12 @@ export function createSenateUI(store, { onClose, showToast } = {}) {
 
   function openBarracks(tab = "recruit") {
     activeMode = { kind: "barracks", tab };
+    backdrop.classList.remove("hidden");
+    render(store.getState());
+  }
+
+  function openHarbor(tab = "ships") {
+    activeMode = { kind: "harbor", tab };
     backdrop.classList.remove("hidden");
     render(store.getState());
   }
@@ -314,6 +326,120 @@ export function createSenateUI(store, { onClose, showToast } = {}) {
     `;
   }
 
+  function renderNavalQueueSection(city, now) {
+    if (!city.navalQueue || city.navalQueue.length === 0) return "";
+    const itemsHtml = city.navalQueue
+      .map((item, idx) => {
+        const uDef = UNIT_DEFS[item.unitId];
+        const unitMs = item.unitTimeSec * 1000;
+        const elapsed = Math.max(0, unitMs - Math.max(0, item.nextUnitAt - now));
+        const pct = idx === 0 ? Math.min(100, Math.round((elapsed / unitMs) * 100)) : 0;
+        const status = idx === 0 ? `Next: ${formatLeft(item.nextUnitAt - now)}` : "Queued";
+        return `
+          <div class="queue-item">
+            <div class="queue-item-top">
+              <span>${uDef.icon} ${uDef.name} ×${item.remaining}</span>
+              <span>
+                ${status}
+                <button class="btn-cancel" data-cancel-ship="${idx}">Cancel</button>
+              </span>
+            </div>
+            <div class="progress-track">
+              <div class="progress-fill" style="width:${pct}%"></div>
+            </div>
+          </div>
+        `;
+      })
+      .join("");
+    return `
+      <div class="queue-section">
+        <div class="section-label">Shipyard Queue (${city.navalQueue.length}/${MAX_RECRUIT_QUEUE})</div>
+        ${itemsHtml}
+      </div>
+    `;
+  }
+
+  function renderHarborView(city, tab, now) {
+    const curLvl = city.buildings.harbor?.level ?? 0;
+    const pop = getPopulationStats(city);
+    const totalNavy = getTotalArmyCount(city, "naval");
+    const queueFull = (city.navalQueue?.length || 0) >= MAX_RECRUIT_QUEUE;
+
+    const rosterHtml = NAVAL_UNIT_ORDER.map((id) => {
+      const u = UNIT_DEFS[id];
+      const owned = city.units[id] || 0;
+      return `<span class="roster-chip">${u.icon} ${u.name}: <strong>${owned}</strong></span>`;
+    }).join("");
+
+    const shipsHtml = NAVAL_UNIT_ORDER.map((id) => {
+      const u = UNIT_DEFS[id];
+      const owned = city.units[id] || 0;
+      const unlocked = curLvl >= u.minHarbor;
+      const timeSec = getShipTimeSec(city, id);
+      const cost1 = getRecruitCost(id, 1);
+      const cost3 = getRecruitCost(id, 3);
+      const can1 = unlocked && !queueFull && canAfford(city.resources, cost1) && pop.free >= cost1.pop;
+      const can3 = unlocked && !queueFull && canAfford(city.resources, cost3) && pop.free >= cost3.pop;
+
+      return `
+        <div class="unit-card">
+          <div class="unit-card-top">
+            <div>
+              <div class="senate-row-name">${u.icon} ${u.name} <span class="senate-row-lvl">(Fleet: ${owned})</span></div>
+              <div class="unit-stats-line">
+                <span>ATK ${u.attack} · DEF ${u.defense.naval}</span>
+                <span>SPD ${u.speed}${u.capacity ? ` · Carries ${u.capacity} troops` : ""}</span>
+              </div>
+            </div>
+            <div class="unit-actions">
+              ${
+                unlocked
+                  ? `
+                    <button class="btn-train" data-build-ship="${id}" data-count="1" ${can1 ? "" : "disabled"}>+1</button>
+                    <button class="btn-train" data-build-ship="${id}" data-count="3" ${can3 ? "" : "disabled"}>+3</button>
+                  `
+                  : `<span class="badge-locked">Harbor Lv.${u.minHarbor}</span>`
+              }
+            </div>
+          </div>
+          ${renderCostChips(city, cost1, pop.free, timeSec)}
+        </div>
+      `;
+    }).join("");
+
+    card.innerHTML = `
+      <div class="popup-header">
+        <div class="popup-title-wrap">
+          <span class="popup-icon">⚓</span>
+          <div>
+            <h2 class="popup-title">Harbor &amp; Navy Shipyard</h2>
+            <div class="popup-subtitle">Level ${curLvl} · ${totalNavy} ships · ${pop.free} free pop</div>
+          </div>
+        </div>
+        <button class="btn-close" data-close="true" aria-label="Close">✕</button>
+      </div>
+      <div class="popup-body">
+        <div class="tab-bar">
+          <button class="tab-btn ${tab === "ships" ? "active" : ""}" data-harbor-tab="ships">⛵ Build Fleet</button>
+          <button class="tab-btn ${tab === "upgrade" ? "active" : ""}" data-harbor-tab="upgrade">🔨 Upgrade Harbor</button>
+        </div>
+        ${
+          tab === "upgrade"
+            ? renderBuildingBody(city, "harbor", now)
+            : `
+              <div>
+                <div class="section-label" style="margin-bottom:6px">Docked Fleet</div>
+                <div class="roster-strip">${rosterHtml}</div>
+              </div>
+              ${renderNavalQueueSection(city, now)}
+              <div class="section-label">Construct Vessels</div>
+              <div class="senate-list">${shipsHtml}</div>
+            `
+        }
+      </div>
+    `;
+  }
+
   function renderSenateView(city, now) {
     const senateLvl = city.buildings.senate?.level ?? 1;
     const pop = getPopulationStats(city);
@@ -381,6 +507,8 @@ export function createSenateUI(store, { onClose, showToast } = {}) {
       renderSenateView(city, now);
     } else if (activeMode.kind === "barracks") {
       renderBarracksView(city, activeMode.tab, now);
+    } else if (activeMode.kind === "harbor") {
+      renderHarborView(city, activeMode.tab, now);
     } else {
       renderBuildingView(city, activeMode.buildingId, now);
     }
@@ -402,6 +530,35 @@ export function createSenateUI(store, { onClose, showToast } = {}) {
     const tabBtn = e.target.closest("[data-barracks-tab]");
     if (tabBtn) {
       openBarracks(tabBtn.getAttribute("data-barracks-tab"));
+      return;
+    }
+    const hTabBtn = e.target.closest("[data-harbor-tab]");
+    if (hTabBtn) {
+      openHarbor(hTabBtn.getAttribute("data-harbor-tab"));
+      return;
+    }
+    const shipBtn = e.target.closest("[data-build-ship]");
+    if (shipBtn) {
+      const unit = shipBtn.getAttribute("data-build-ship");
+      const count = Number(shipBtn.getAttribute("data-count") || 1);
+      const res = store.dispatch({ type: "buildShip", unit, count });
+      if (res.ok) {
+        const uDef = UNIT_DEFS[unit];
+        showToast?.(`${uDef.icon} Building ${count}× ${uDef.name}!`);
+        render(store.getState());
+      } else {
+        showToast?.(res.error);
+      }
+      return;
+    }
+    const cancelShip = e.target.closest("[data-cancel-ship]");
+    if (cancelShip) {
+      const idx = Number(cancelShip.getAttribute("data-cancel-ship"));
+      const res = store.dispatch({ type: "cancelShip", index: idx });
+      if (res.ok) {
+        showToast?.("Ship order cancelled (80% refunded)");
+        render(store.getState());
+      }
       return;
     }
     const recruitBtn = e.target.closest("[data-recruit]");
@@ -459,6 +616,7 @@ export function createSenateUI(store, { onClose, showToast } = {}) {
   return {
     openBuilding,
     openBarracks,
+    openHarbor,
     openSenate,
     close,
     render,

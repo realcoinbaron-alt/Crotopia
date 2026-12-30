@@ -20,7 +20,7 @@ function formatTimeLeft(ms) {
 /**
  * Manages the top resource HUD, active quest widget, build/recruit queue pill, army button, and toasts.
  */
-export function createHud(store, { onOpenSenate, onOpenBarracks } = {}) {
+export function createHud(store, { onOpenSenate, onOpenBarracks, onOpenHarbor } = {}) {
   const elWood = document.getElementById("res-wood");
   const elStone = document.getElementById("res-stone");
   const elSilver = document.getElementById("res-silver");
@@ -121,11 +121,9 @@ export function createHud(store, { onOpenSenate, onOpenBarracks } = {}) {
 
   elQueuePill.addEventListener("click", () => {
     const city = getActiveCity(store.getState());
-    if (city.buildQueue.length > 0) {
-      onOpenSenate?.();
-    } else if (city.recruitQueue.length > 0) {
-      onOpenBarracks?.();
-    }
+    if (city.buildQueue.length > 0) onOpenSenate?.();
+    else if (city.recruitQueue.length > 0) onOpenBarracks?.();
+    else if (city.navalQueue?.length > 0) onOpenHarbor?.();
   });
 
   elArmyFab.addEventListener("click", () => {
@@ -138,6 +136,7 @@ export function createHud(store, { onOpenSenate, onOpenBarracks } = {}) {
     const pop = getPopulationStats(city);
     const cap = getStorageCap(city);
     const armyCount = getTotalArmyCount(city, "land");
+    const navyCount = getTotalArmyCount(city, "naval");
 
     elWood.textContent = Math.floor(city.resources.wood).toLocaleString();
     elStone.textContent = Math.floor(city.resources.stone).toLocaleString();
@@ -150,7 +149,7 @@ export function createHud(store, { onOpenSenate, onOpenBarracks } = {}) {
     elPop.textContent = `${pop.used}/${pop.max}`;
     elStorage.textContent = `Cap ${cap}`;
 
-    elArmyFab.textContent = `⚔️ ${armyCount}`;
+    elArmyFab.textContent = `⚔️ ${armyCount} · ⛵ ${navyCount}`;
 
     renderQuest(state);
 
@@ -167,6 +166,15 @@ export function createHud(store, { onOpenSenate, onOpenBarracks } = {}) {
       `;
     } else if (city.recruitQueue.length > 0) {
       const current = city.recruitQueue[0];
+      const uDef = UNIT_DEFS[current.unitId];
+      const left = formatTimeLeft(current.nextUnitAt - now);
+      elQueuePill.classList.remove("hidden");
+      elQueuePill.innerHTML = `
+        <span class="queue-dot"></span>
+        <span>${uDef.icon} ${uDef.name} ×${current.remaining} · ${left}</span>
+      `;
+    } else if (city.navalQueue?.length > 0) {
+      const current = city.navalQueue[0];
       const uDef = UNIT_DEFS[current.unitId];
       const left = formatTimeLeft(current.nextUnitAt - now);
       elQueuePill.classList.remove("hidden");

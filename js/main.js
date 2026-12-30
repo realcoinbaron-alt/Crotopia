@@ -52,6 +52,10 @@ function boot() {
       buildings.setSelected("barracks");
       senateUI.openBarracks("recruit");
     },
+    onOpenHarbor: () => {
+      buildings.setSelected("harbor");
+      senateUI.openHarbor("ships");
+    },
   });
 
   senateUI = createSenateUI(store, {
@@ -138,6 +142,10 @@ function boot() {
     openBarracks: () => {
       buildings.setSelected("barracks");
       senateUI.openBarracks("recruit");
+    },
+    openHarbor: () => {
+      buildings.setSelected("harbor");
+      senateUI.openHarbor("ships");
     },
     closePopup: () => senateUI.close(),
   };

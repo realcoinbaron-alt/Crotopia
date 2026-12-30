@@ -4,9 +4,9 @@
  */
 
 import { BUILDING_DEFS, BUILDING_ORDER } from "./data/buildings.js";
-import { LAND_UNIT_ORDER, UNIT_DEFS } from "./data/units.js";
+import { LAND_UNIT_ORDER, NAVAL_UNIT_ORDER, UNIT_DEFS } from "./data/units.js";
 
-export { BUILDING_DEFS, BUILDING_ORDER, LAND_UNIT_ORDER, UNIT_DEFS };
+export { BUILDING_DEFS, BUILDING_ORDER, LAND_UNIT_ORDER, NAVAL_UNIT_ORDER, UNIT_DEFS };
 
 /**
  * Helper to resolve a city from either a full state or a city object.
@@ -71,7 +71,7 @@ export function getPopulationStats(stateOrCity) {
     if (def && count > 0) used += def.pop * count;
   }
 
-  for (const q of city.recruitQueue || []) {
+  for (const q of [...(city.recruitQueue || []), ...(city.navalQueue || [])]) {
     const def = UNIT_DEFS[q.unitId];
     if (def && q.remaining > 0) used += def.pop * q.remaining;
   }
@@ -134,6 +134,15 @@ export function getUpgradeCost(stateOrCity, buildingId, targetLevel) {
     pop: def.basePop > 0 ? Math.round(def.basePop * 1.15) : 0,
     durationSec: Math.max(5, Math.round(def.baseTimeSec * Math.pow(1.38, exp) * speedMult)),
   };
+}
+
+export function getShipTimeSec(stateOrCity, unitId) {
+  const city = resolveCity(stateOrCity);
+  const def = UNIT_DEFS[unitId];
+  if (!def) return 15;
+  const harborLvl = city.buildings.harbor?.level ?? 1;
+  const speedMult = Math.max(0.5, 1 - Math.max(0, harborLvl - 1) * 0.03);
+  return Math.max(4, Math.round(def.trainTimeSec * speedMult));
 }
 
 export function getRecruitTimeSec(stateOrCity, unitId) {

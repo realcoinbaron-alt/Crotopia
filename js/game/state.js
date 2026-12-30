@@ -12,6 +12,7 @@ import {
   getPopulationStats,
   getRecruitCost,
   getRecruitTimeSec,
+  getShipTimeSec,
   getStorageCap,
   getUpgradeCost,
   resolveCity,
@@ -20,7 +21,7 @@ import { QUEST_DEFS, evaluateQuests } from "./quests.js";
 
 export const STORAGE_KEY = "crotopia_state";
 export const LEGACY_STORAGE_KEY = "grepolis_polis_state_v1";
-export const STATE_VERSION = 2;
+export const STATE_VERSION = 3;
 export const MAX_BUILD_QUEUE = 2;
 export const MAX_RECRUIT_QUEUE = 4;
 
@@ -44,7 +45,8 @@ export function createCityState(id = "city_1", name = "Crotopia") {
     buildings,
     buildQueue: [],
     units,
-    recruitQueue: [], // [{ unitId, totalCount, remaining, unitTimeSec, startedAt, nextUnitAt, finishesAt, unitCost }]
+    recruitQueue: [],
+    navalQueue: [],
   };
 }
 
@@ -132,6 +134,7 @@ export function migrate(raw, now = Date.now()) {
     city.buildQueue = Array.isArray(city.buildQueue) ? city.buildQueue : [];
     city.units = { ...createEmptyUnits(), ...(city.units || {}) };
     city.recruitQueue = Array.isArray(city.recruitQueue) ? city.recruitQueue : [];
+    city.navalQueue = Array.isArray(city.navalQueue) ? city.navalQueue : [];
   }
 
   data.quests = data.quests || {};
@@ -205,27 +208,23 @@ export function tickState(state, now = Date.now()) {
       completedBuilds.push({ cityId: city.id, ...done });
     }
 
-    // Process land recruitment queue (timestamp-driven, unit-by-unit catch-up)
-    while (city.recruitQueue.length > 0) {
-      const order = city.recruitQueue[0];
-      const unitMs = order.unitTimeSec * 1000;
-      let spawned = 0;
-
-      while (order.remaining > 0 && order.nextUnitAt <= now) {
-        city.units[order.unitId] = (city.units[order.unitId] || 0) + 1;
-        order.remaining -= 1;
-        spawned += 1;
-        order.nextUnitAt += unitMs;
-      }
-
-      if (spawned > 0) {
-        trainedUnits.push({ cityId: city.id, unitId: order.unitId, count: spawned });
-      }
-
-      if (order.remaining <= 0) {
-        city.recruitQueue.shift();
-      } else {
-        break;
+    // Process land & naval queues (timestamp-driven, unit-by-unit catch-up)
+    for (const queue of [city.recruitQueue, city.navalQueue]) {
+      while (queue.length > 0) {
+        const order = queue[0];
+        const unitMs = order.unitTimeSec * 1000;
+        let spawned = 0;
+        while (order.remaining > 0 && order.nextUnitAt <= now) {
+          city.units[order.unitId] = (city.units[order.unitId] || 0) + 1;
+          order.remaining -= 1;
+          spawned += 1;
+          order.nextUnitAt += unitMs;
+        }
+        if (spawned > 0) {
+          trainedUnits.push({ cityId: city.id, unitId: order.unitId, count: spawned });
+        }
+        if (order.remaining <= 0) queue.shift();
+        else break;
       }
     }
   }
@@ -382,6 +381,81 @@ export function applyAction(state, action, now = Date.now()) {
 
     let cursor = now;
     for (const item of city.recruitQueue) {
+      if (item.startedAt > cursor) {
+        item.startedAt = cursor;
+        item.nextUnitAt = cursor + item.unitTimeSec * 1000;
+        item.finishesAt = cursor + item.unitTimeSec * item.remaining * 1000;
+      }
+      cursor = item.finishesAt;
+    }
+    return { ok: true, removed };
+  }
+
+  if (action.type === "buildShip") {
+    const unitId = action.unit;
+    const count = Math.floor(Number(action.count) || 1);
+    const def = UNIT_DEFS[unitId];
+    if (!def || def.category !== "naval") {
+      return { ok: false, error: "Unknown naval vessel" };
+    }
+    if (count < 1 || count > 25) {
+      return { ok: false, error: "Invalid ship count" };
+    }
+    const harborLvl = city.buildings.harbor?.level ?? 0;
+    if (harborLvl < def.minHarbor) {
+      return { ok: false, error: `Requires Harbor Lv. ${def.minHarbor}` };
+    }
+    if (city.navalQueue.length >= MAX_RECRUIT_QUEUE) {
+      return { ok: false, error: `Harbor queue full (max ${MAX_RECRUIT_QUEUE})` };
+    }
+    const totalCost = getRecruitCost(unitId, count);
+    if (!canAfford(city.resources, totalCost)) {
+      return { ok: false, error: "Not enough resources" };
+    }
+    const pop = getPopulationStats(city);
+    if (totalCost.pop > pop.free) {
+      return { ok: false, error: "Not enough free population — upgrade Farm" };
+    }
+    city.resources.wood -= totalCost.wood;
+    city.resources.stone -= totalCost.stone;
+    city.resources.silver -= totalCost.silver;
+
+    const unitTimeSec = getShipTimeSec(city, unitId);
+    const lastFinish =
+      city.navalQueue.length > 0
+        ? city.navalQueue[city.navalQueue.length - 1].finishesAt
+        : now;
+    const startedAt = Math.max(now, lastFinish);
+    const nextUnitAt = startedAt + unitTimeSec * 1000;
+    const finishesAt = startedAt + unitTimeSec * count * 1000;
+
+    const order = {
+      unitId,
+      totalCount: count,
+      remaining: count,
+      unitTimeSec,
+      startedAt,
+      nextUnitAt,
+      finishesAt,
+      unitCost: def.cost,
+    };
+    city.navalQueue.push(order);
+    return { ok: true, order };
+  }
+
+  if (action.type === "cancelShip") {
+    const idx = action.index;
+    if (idx < 0 || idx >= city.navalQueue.length) {
+      return { ok: false, error: "Invalid naval queue index" };
+    }
+    const [removed] = city.navalQueue.splice(idx, 1);
+    const cap = getStorageCap(city);
+    const rem = removed.remaining;
+    city.resources.wood = Math.min(cap, city.resources.wood + Math.round(removed.unitCost.wood * rem * 0.8));
+    city.resources.stone = Math.min(cap, city.resources.stone + Math.round(removed.unitCost.stone * rem * 0.8));
+    city.resources.silver = Math.min(cap, city.resources.silver + Math.round(removed.unitCost.silver * rem * 0.8));
+    let cursor = now;
+    for (const item of city.navalQueue) {
       if (item.startedAt > cursor) {
         item.startedAt = cursor;
         item.nextUnitAt = cursor + item.unitTimeSec * 1000;

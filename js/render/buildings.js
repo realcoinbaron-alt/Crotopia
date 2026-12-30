@@ -419,6 +419,27 @@ const BUILDERS = {
   harbor: buildHarbor,
 };
 
+
+function createFleetShipMesh(kind) {
+  const ship = new THREE.Group();
+  const isHeavy = kind === "trireme" || kind === "colony_ship";
+  const hullLen = isHeavy ? 3.2 : 2.3;
+  const hullW = isHeavy ? 1.05 : 0.8;
+  const hull = new THREE.Mesh(new THREE.BoxGeometry(hullW, 0.38, hullLen), MAT.wood);
+  hull.position.y = 0.16;
+  hull.castShadow = true;
+  const prow = new THREE.Mesh(new THREE.ConeGeometry(hullW * 0.5, 0.85, 4), kind === "fire_ship" ? MAT.terracotta : MAT.bronze);
+  prow.rotation.x = Math.PI / 2;
+  prow.position.set(0, 0.22, hullLen * 0.5 + 0.35);
+  const mast = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.06, isHeavy ? 2.2 : 1.7, 6), MAT.woodLight);
+  mast.position.set(0, isHeavy ? 1.2 : 0.95, 0);
+  const sailColor = kind === "colony_ship" ? MAT.gold : kind === "bireme" ? MAT.canvas : kind === "fire_ship" ? MAT.crimson : MAT.canvas;
+  const sail = new THREE.Mesh(new THREE.BoxGeometry(isHeavy ? 1.55 : 1.15, isHeavy ? 1.05 : 0.8, 0.05), sailColor);
+  sail.position.set(0, isHeavy ? 1.4 : 1.1, 0.1);
+  ship.add(hull, prow, mast, sail);
+  return ship;
+}
+
 function createScaffolding() {
   const g = new THREE.Group();
   const postGeo = new THREE.CylinderGeometry(0.06, 0.06, 3.2, 5);
@@ -443,6 +464,10 @@ export function createBuildingsManager(scene) {
 
   const slots = {};
   const interactiveMeshes = [];
+  const fleetGroup = new THREE.Group();
+  fleetGroup.name = "harborFleet";
+  scene.add(fleetGroup);
+  let lastFleetSig = "";
 
   // Ground selection highlight ring
   const ringGeo = new THREE.RingGeometry(2.7, 3.25, 32);
@@ -507,6 +532,31 @@ export function createBuildingsManager(scene) {
     }
   }
 
+  function syncFleet(city) {
+    const navalOrder = ["colony_ship", "trireme", "light_ship", "bireme", "fire_ship", "transport"];
+    const ships = [];
+    for (const kind of navalOrder) {
+      const c = city.units?.[kind] || 0;
+      for (let i = 0; i < c && ships.length < 6; i++) ships.push(kind);
+    }
+    const sig = ships.join(",");
+    if (sig === lastFleetSig) return;
+    lastFleetSig = sig;
+    while (fleetGroup.children.length > 0) fleetGroup.remove(fleetGroup.children[0]);
+    const spots = [
+      [-1.8, 25.0, 0.2], [5.8, 24.4, -0.35], [2.4, 26.8, 0.05],
+      [-5.2, 23.8, 0.45], [8.5, 22.8, -0.5], [0.2, 28.2, -0.15],
+    ];
+    ships.forEach((kind, i) => {
+      const mesh = createFleetShipMesh(kind);
+      const [sx, sz, rot] = spots[i];
+      mesh.position.set(sx, 0.06, sz);
+      mesh.rotation.y = rot;
+      mesh.userData.phase = i * 1.1;
+      fleetGroup.add(mesh);
+    });
+  }
+
   function sync(state) {
     const city = getActiveCity(state);
     const upgradingIds = new Set((city.buildQueue || []).map((q) => q.buildingId));
@@ -514,6 +564,7 @@ export function createBuildingsManager(scene) {
       const lvl = city.buildings[id]?.level ?? 0;
       rebuildSlot(id, lvl, upgradingIds.has(id));
     }
+    syncFleet(city);
   }
 
   function setSelected(buildingId) {
@@ -535,6 +586,11 @@ export function createBuildingsManager(scene) {
         boat.position.y = 0.05 + Math.sin(elapsedSec * 2.1) * 0.09;
         boat.rotation.z = Math.sin(elapsedSec * 1.7) * 0.05;
       }
+    }
+    for (const ship of fleetGroup.children) {
+      const ph = ship.userData.phase || 0;
+      ship.position.y = 0.06 + Math.sin(elapsedSec * 2.0 + ph) * 0.09;
+      ship.rotation.z = Math.sin(elapsedSec * 1.5 + ph) * 0.06;
     }
     if (selectionRing.visible) {
       const s = 1 + Math.sin(elapsedSec * 4.0) * 0.045;

@@ -20,7 +20,7 @@ function formatTimeLeft(ms) {
 /**
  * Manages the top resource HUD, active quest widget, build/recruit queue pill, army button, and toasts.
  */
-export function createHud(store, { onOpenSenate, onOpenBarracks, onOpenHarbor } = {}) {
+export function createHud(store, { onOpenSenate, onOpenBarracks, onOpenHarbor, onToggleMap } = {}) {
   const elWood = document.getElementById("res-wood");
   const elStone = document.getElementById("res-stone");
   const elSilver = document.getElementById("res-silver");
@@ -124,6 +124,19 @@ export function createHud(store, { onOpenSenate, onOpenBarracks, onOpenHarbor } 
     if (city.buildQueue.length > 0) onOpenSenate?.();
     else if (city.recruitQueue.length > 0) onOpenBarracks?.();
     else if (city.navalQueue?.length > 0) onOpenHarbor?.();
+  });
+
+  let elMapFab = document.getElementById("map-fab");
+  if (!elMapFab) {
+    elMapFab = document.createElement("button");
+    elMapFab.id = "map-fab";
+    elMapFab.className = "map-fab";
+    elMapFab.textContent = "🗺️ World";
+    document.getElementById("game-root").appendChild(elMapFab);
+  }
+  elMapFab.addEventListener("click", () => {
+    const mode = onToggleMap?.();
+    elMapFab.textContent = mode === "map" ? "🏝️ City" : "🗺️ World";
   });
 
   elArmyFab.addEventListener("click", () => {

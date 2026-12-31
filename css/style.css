@@ -750,3 +750,25 @@ html, body {
   color: #f8f2e4;
   border-color: var(--border-gold);
 }
+
+/* Stage 6: World Map Toggle FAB */
+.map-fab {
+  position: fixed;
+  bottom: max(14px, env(safe-area-inset-bottom));
+  left: max(12px, env(safe-area-inset-left));
+  z-index: 19;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 44px;
+  padding: 8px 14px;
+  border-radius: 999px;
+  background: var(--bg-navy);
+  color: var(--text-light);
+  border: 1.5px solid var(--border-gold);
+  font-size: 13px;
+  font-weight: 800;
+  cursor: pointer;
+  box-shadow: var(--shadow-soft);
+}
+.map-fab:active { transform: scale(0.96); }

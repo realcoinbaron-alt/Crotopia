@@ -8,6 +8,7 @@ import { UNIT_DEFS, createEmptyUnits } from "./data/units.js";
 import { RESEARCH_DEFS } from "./data/research.js";
 import { GOD_DEFS, MYTH_UNIT_DEFS, findSpell } from "./data/gods.js";
 import { randomInt } from "./rng.js";
+import { createInitialWorld } from "./world.js";
 import {
   applyProduction,
   canAfford,
@@ -27,11 +28,11 @@ import { QUEST_DEFS, evaluateQuests } from "./quests.js";
 
 export const STORAGE_KEY = "crotopia_state";
 export const LEGACY_STORAGE_KEY = "grepolis_polis_state_v1";
-export const STATE_VERSION = 6;
+export const STATE_VERSION = 7;
 export const MAX_BUILD_QUEUE = 2;
 export const MAX_RECRUIT_QUEUE = 4;
 
-export function createCityState(id = "city_1", name = "Crotopia") {
+export function createCityState(id = "city_1", name = "Crotopia", coords = { islandId: "isl_delos", x: -1.5, z: 1.2 }) {
   const buildings = {};
   for (const bId of BUILDING_ORDER) {
     buildings[bId] = { level: BUILDING_DEFS[bId].startLevel };
@@ -43,6 +44,9 @@ export function createCityState(id = "city_1", name = "Crotopia") {
   return {
     id,
     name,
+    islandId: coords.islandId,
+    x: coords.x,
+    z: coords.z,
     resources: {
       wood: 260,
       stone: 240,
@@ -80,6 +84,7 @@ export function createInitialState(now = Date.now(), seed = 133742) {
     createdAt: now,
     lastTickAt: now,
     quests,
+    world: createInitialWorld(now),
   };
 }
 
@@ -162,6 +167,16 @@ export function migrate(raw, now = Date.now()) {
     }
   }
 
+  if (!data.world || !Array.isArray(data.world.islands)) {
+    data.world = createInitialWorld(now);
+  }
+  for (const city of Object.values(data.cities)) {
+    if (!city.islandId) {
+      city.islandId = "isl_delos";
+      city.x = -1.5;
+      city.z = 1.2;
+    }
+  }
   data.version = STATE_VERSION;
   return data;
 }
@@ -251,6 +266,15 @@ export function tickState(state, now = Date.now()) {
         }
         if (order.remaining <= 0) queue.shift();
         else break;
+      }
+    }
+  }
+
+  // Recover farming village mood over real time (+2 mood/min)
+  if (state.world?.villages) {
+    for (const v of state.world.villages) {
+      if (v.mood < 100) {
+        v.mood = Math.min(100, v.mood + (2 / 60) * dt);
       }
     }
   }
@@ -640,6 +664,48 @@ export function applyAction(state, action, now = Date.now()) {
     };
     queue.push(order);
     return { ok: true, order };
+  }
+
+  if (action.type === "villageDemand" || action.type === "villageLoot") {
+    const v = state.world?.villages?.find((x) => x.id === action.villageId);
+    if (!v) return { ok: false, error: "Unknown farming village" };
+    if (v.cooldownUntil > now) {
+      const wait = Math.ceil((v.cooldownUntil - now) / 1000);
+      return { ok: false, error: `Village recovering (${wait}s)` };
+    }
+    const isLoot = action.type === "villageLoot";
+    if (isLoot && v.mood < 30) {
+      return { ok: false, error: "Village mood too low to loot (wait for recovery)" };
+    }
+    const base = 35 * v.level;
+    const mult = isLoot ? 2.2 : 1;
+    const gain = Math.round(base * mult);
+    const cap = getStorageCap(city);
+    city.resources.wood = Math.min(cap, city.resources.wood + gain);
+    city.resources.stone = Math.min(cap, city.resources.stone + gain);
+    city.resources.silver = Math.min(cap, city.resources.silver + Math.round(gain * 0.8));
+    v.cooldownUntil = now + (isLoot ? 35000 : 25000);
+    if (isLoot) v.mood = Math.max(0, v.mood - 22);
+    return { ok: true, gain, village: v };
+  }
+
+  if (action.type === "villageTrade") {
+    const v = state.world?.villages?.find((x) => x.id === action.villageId);
+    if (!v) return { ok: false, error: "Unknown farming village" };
+    const { give, receive } = action;
+    const amount = Math.floor(Number(action.amount) || 100);
+    const valid = ["wood", "stone", "silver"];
+    if (!valid.includes(give) || !valid.includes(receive) || give === receive) {
+      return { ok: false, error: "Invalid trade resources" };
+    }
+    if (amount <= 0 || city.resources[give] < amount) {
+      return { ok: false, error: `Not enough ${give}` };
+    }
+    const received = Math.round(amount * 1.15);
+    const cap = getStorageCap(city);
+    city.resources[give] -= amount;
+    city.resources[receive] = Math.min(cap, city.resources[receive] + received);
+    return { ok: true, give, receive, amount, received };
   }
 
   if (action.type === "claimQuest") {

@@ -4,6 +4,7 @@ import { BUILDING_DEFS, RESEARCH_DEFS, UNIT_DEFS } from "./game/production.js";
 import { createIslandScene } from "./render/island.js";
 import { createBuildingsManager } from "./render/buildings.js";
 import { createNPCsManager } from "./render/npcs.js";
+import { createWorldMapScene } from "./render/worldmap.js";
 import { createCameraController } from "./controls/camera.js";
 import { createHud } from "./ui/hud.js";
 import { createSenateUI } from "./ui/senate.js";
@@ -40,6 +41,8 @@ function boot() {
   const island = createIslandScene(scene);
   const buildings = createBuildingsManager(scene);
   const npcs = createNPCsManager(scene);
+  const worldMap = createWorldMapScene();
+  let viewMode = "city"; // 'city' | 'map'
 
   // 5. UI (menu hidden by default; opens on building tap)
   let senateUI = null;
@@ -55,6 +58,12 @@ function boot() {
     onOpenHarbor: () => {
       buildings.setSelected("harbor");
       senateUI.openHarbor("ships");
+    },
+    onToggleMap: () => {
+      senateUI.close();
+      viewMode = viewMode === "city" ? "map" : "city";
+      worldMap.sync(store.getState());
+      return viewMode;
     },
   });
 
@@ -74,6 +83,20 @@ function boot() {
     ndc.y = -((clientY - rect.top) / rect.height) * 2 + 1;
 
     raycaster.setFromCamera(ndc, camera);
+    if (viewMode === "map") {
+      const hits = raycaster.intersectObjects(worldMap.getInteractiveMeshes(), false);
+      if (hits.length > 0) {
+        const { mapKind, mapId } = hits[0].object.userData;
+        if (mapKind === "village") senateUI.openVillage(mapId);
+        else if (mapKind === "aiCity") senateUI.openAiCity(mapId);
+        else if (mapKind === "playerCity") {
+          viewMode = "city";
+          const btn = document.getElementById("map-fab");
+          if (btn) btn.textContent = "🗺️ World";
+        }
+      }
+      return;
+    }
     const hits = raycaster.intersectObjects(buildings.getInteractiveMeshes(), false);
     if (hits.length > 0) {
       const buildingId = hits[0].object.userData.buildingId;
@@ -95,12 +118,14 @@ function boot() {
   const initialState = store.getState();
   buildings.sync(initialState);
   npcs.sync(initialState);
+  worldMap.sync(initialState);
   hud.render(initialState);
 
   // React to state milestones (completed upgrades, quest unlocks, actions)
   store.subscribe((state, event) => {
     buildings.sync(state);
     npcs.sync(state);
+    worldMap.sync(state);
     if (event.type === "milestone") {
       for (const done of event.completedBuilds || []) {
         const def = BUILDING_DEFS[done.buildingId];
@@ -159,6 +184,12 @@ function boot() {
       buildings.setSelected("temple");
       senateUI.openTemple("worship");
     },
+    setViewMode: (m) => {
+      viewMode = m;
+      worldMap.sync(store.getState());
+    },
+    openVillage: (id) => senateUI.openVillage(id),
+    openAiCity: (id) => senateUI.openAiCity(id),
     closePopup: () => senateUI.close(),
   };
 
@@ -182,7 +213,12 @@ function boot() {
       lastUiRefresh = now;
     }
 
-    renderer.render(scene, camera);
+    if (viewMode === "map") {
+      worldMap.update(elapsed);
+      renderer.render(worldMap.scene, camera);
+    } else {
+      renderer.render(scene, camera);
+    }
   }
 
   animate();

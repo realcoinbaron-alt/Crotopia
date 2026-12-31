@@ -104,6 +104,18 @@ export function createSenateUI(store, { onClose, showToast } = {}) {
     render(store.getState());
   }
 
+  function openVillage(villageId) {
+    activeMode = { kind: "village", villageId };
+    backdrop.classList.remove("hidden");
+    render(store.getState());
+  }
+
+  function openAiCity(aiId) {
+    activeMode = { kind: "aiCity", aiId };
+    backdrop.classList.remove("hidden");
+    render(store.getState());
+  }
+
   function openSenate() {
     activeMode = { kind: "senate" };
     backdrop.classList.remove("hidden");
@@ -647,6 +659,66 @@ export function createSenateUI(store, { onClose, showToast } = {}) {
     `;
   }
 
+  function renderVillageView(state, villageId, now) {
+    const v = state.world?.villages?.find((x) => x.id === villageId);
+    if (!v) return;
+    const onCd = v.cooldownUntil > now;
+    const cdText = onCd ? `Ready in ${formatLeft(v.cooldownUntil - now)}` : "Ready";
+    card.innerHTML = `
+      <div class="popup-header">
+        <div class="popup-title-wrap">
+          <span class="popup-icon">🏘️</span>
+          <div>
+            <h2 class="popup-title">${v.name}</h2>
+            <div class="popup-subtitle">Farming Village Lv.${v.level} · Mood ${Math.round(v.mood)}% · ${cdText}</div>
+          </div>
+        </div>
+        <button class="btn-close" data-close="true" aria-label="Close">✕</button>
+      </div>
+      <div class="popup-body">
+        <p class="building-desc">Demand regular tribute peacefully, loot for double yield (lowers mood), or trade surplus goods at a 1:1.15 rate.</p>
+        <div class="popup-actions">
+          <button class="btn-primary" data-village-demand="${v.id}" ${onCd ? "disabled" : ""}>🌾 Demand Tribute</button>
+          <button class="btn-secondary" data-village-loot="${v.id}" ${onCd || v.mood < 30 ? "disabled" : ""}>⚔️ Loot (-22% Mood)</button>
+        </div>
+        <div class="section-label">Quick Trade (100 → 115)</div>
+        <div class="popup-actions">
+          <button class="btn-train" data-vtrade="${v.id}:wood:stone">🪵→🪨</button>
+          <button class="btn-train" data-vtrade="${v.id}:stone:silver">🪨→🪙</button>
+          <button class="btn-train" data-vtrade="${v.id}:silver:wood">🪙→🪵</button>
+        </div>
+      </div>
+    `;
+  }
+
+  function renderAiCityView(state, aiId) {
+    const ai = state.world?.aiCities?.[aiId];
+    if (!ai) return;
+    const city = getActiveCity(state);
+    const sameIsland = city.islandId === ai.islandId;
+    card.innerHTML = `
+      <div class="popup-header">
+        <div class="popup-title-wrap">
+          <span class="popup-icon">🏰</span>
+          <div>
+            <h2 class="popup-title">${ai.name}</h2>
+            <div class="popup-subtitle">${ai.owner} · ${ai.points} pts · Wall Lv.${ai.wallLevel}</div>
+          </div>
+        </div>
+        <button class="btn-close" data-close="true" aria-label="Close">✕</button>
+      </div>
+      <div class="popup-body">
+        <div class="stat-grid">
+          <div class="stat-box"><div class="stat-label">Route</div><div class="stat-value">${sameIsland ? "Land (Same Island)" : "Sea (Requires Transports)"}</div></div>
+          <div class="stat-box"><div class="stat-label">Est. Garrison</div><div class="stat-value">${Object.values(ai.units).reduce((a, b) => a + b, 0)} units</div></div>
+        </div>
+        <div id="ai-city-actions" class="popup-actions">
+          <button class="btn-secondary" data-close="true">Close Intel</button>
+        </div>
+      </div>
+    `;
+  }
+
   function renderSenateView(city, now) {
     const senateLvl = city.buildings.senate?.level ?? 1;
     const pop = getPopulationStats(city);
@@ -723,6 +795,10 @@ export function createSenateUI(store, { onClose, showToast } = {}) {
       renderAcademyView(city, activeMode.tab, now);
     } else if (activeMode.kind === "temple") {
       renderTempleView(city, activeMode.tab, now);
+    } else if (activeMode.kind === "village") {
+      renderVillageView(state, activeMode.villageId, now);
+    } else if (activeMode.kind === "aiCity") {
+      renderAiCityView(state, activeMode.aiId);
     } else {
       renderBuildingView(city, activeMode.buildingId, now);
     }
@@ -744,6 +820,28 @@ export function createSenateUI(store, { onClose, showToast } = {}) {
     const tabBtn = e.target.closest("[data-barracks-tab]");
     if (tabBtn) {
       openBarracks(tabBtn.getAttribute("data-barracks-tab"));
+      return;
+    }
+    const vDem = e.target.closest("[data-village-demand]");
+    if (vDem) {
+      const res = store.dispatch({ type: "villageDemand", villageId: vDem.getAttribute("data-village-demand") });
+      showToast?.(res.ok ? `🌾 Demanded +${res.gain} wood/stone!` : res.error);
+      render(store.getState());
+      return;
+    }
+    const vLoot = e.target.closest("[data-village-loot]");
+    if (vLoot) {
+      const res = store.dispatch({ type: "villageLoot", villageId: vLoot.getAttribute("data-village-loot") });
+      showToast?.(res.ok ? `⚔️ Looted +${res.gain} resources!` : res.error);
+      render(store.getState());
+      return;
+    }
+    const vTr = e.target.closest("[data-vtrade]");
+    if (vTr) {
+      const [villageId, give, receive] = vTr.getAttribute("data-vtrade").split(":");
+      const res = store.dispatch({ type: "villageTrade", villageId, give, receive, amount: 100 });
+      showToast?.(res.ok ? `⚖️ Traded 100 ${give} → ${res.received} ${receive}!` : res.error);
+      render(store.getState());
       return;
     }
     const tTabBtn = e.target.closest("[data-temple-tab]");
@@ -905,6 +1003,8 @@ export function createSenateUI(store, { onClose, showToast } = {}) {
     openHarbor,
     openAcademy,
     openTemple,
+    openVillage,
+    openAiCity,
     openSenate,
     close,
     render,

@@ -1,4 +1,5 @@
 import * as THREE from "three";
+import { WONDER_DEFS } from "../game/data/wonders.js";
 import { REEF_DEFS } from "../game/world.js";
 
 const MAT = {
@@ -401,6 +402,103 @@ function createSeagull() {
 /**
  * Rich, stylized 3D Aegean Sea Chart World Map scene.
  */
+
+function createWonderModel(wonderId, stage) {
+  const g = new THREE.Group();
+  const s = Math.max(0, Math.min(5, stage || 0));
+  const scale = 0.55 + s * 0.16;
+  const matMarble = new THREE.MeshStandardMaterial({ color: 0xf4ecd8, roughness: 0.65 });
+  const matSand = new THREE.MeshStandardMaterial({ color: 0xd9b36c, roughness: 0.8 });
+  const matGold = new THREE.MeshStandardMaterial({
+    color: 0xf7cf52,
+    roughness: 0.25,
+    metalness: 0.72,
+    emissive: s >= 3 ? 0x6b4b0a : 0x1a1102,
+  });
+  const matBronze = new THREE.MeshStandardMaterial({ color: 0xb87333, roughness: 0.35, metalness: 0.75 });
+  const matLeaf = new THREE.MeshStandardMaterial({ color: 0x3b8c42, roughness: 0.85 });
+
+  // Base marble plinth
+  const plinth = new THREE.Mesh(new THREE.CylinderGeometry(1.15, 1.35, 0.35, 8), matMarble);
+  plinth.position.y = 0.18;
+  g.add(plinth);
+
+  if (wonderId === "pyramid") {
+    const levels = Math.max(1, s + 1);
+    for (let i = 0; i < levels; i++) {
+      const sz = 2.0 - i * 0.28;
+      const tier = new THREE.Mesh(new THREE.BoxGeometry(sz, 0.38, sz), i === levels - 1 && s >= 4 ? matGold : matSand);
+      tier.position.y = 0.45 + i * 0.36;
+      g.add(tier);
+    }
+  } else if (wonderId === "gardens") {
+    const levels = Math.max(1, Math.min(4, s + 1));
+    for (let i = 0; i < levels; i++) {
+      const w = 2.0 - i * 0.35;
+      const box = new THREE.Mesh(new THREE.BoxGeometry(w, 0.35, w), matSand);
+      box.position.y = 0.45 + i * 0.38;
+      const shrub = new THREE.Mesh(new THREE.BoxGeometry(w + 0.18, 0.14, w + 0.18), matLeaf);
+      shrub.position.y = 0.65 + i * 0.38;
+      g.add(box, shrub);
+    }
+  } else if (wonderId === "zeus") {
+    const throne = new THREE.Mesh(new THREE.BoxGeometry(1.1, 0.9 * scale, 0.9), matMarble);
+    throne.position.y = 0.35 + 0.45 * scale;
+    const torso = new THREE.Mesh(new THREE.CylinderGeometry(0.32, 0.42, 1.2 * scale, 7), matGold);
+    torso.position.y = 0.75 + 0.6 * scale;
+    const head = new THREE.Mesh(new THREE.SphereGeometry(0.28, 8, 8), matGold);
+    head.position.y = 0.75 + 1.32 * scale;
+    g.add(throne, torso, head);
+  } else if (wonderId === "artemis") {
+    const cols = Math.max(4, 4 + s * 2);
+    for (let i = 0; i < cols; i++) {
+      const ang = (i / cols) * Math.PI * 2;
+      const col = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.1, 1.15 * scale, 6), matMarble);
+      col.position.set(Math.cos(ang) * 0.85, 0.35 + 0.58 * scale, Math.sin(ang) * 0.85);
+      g.add(col);
+    }
+    if (s >= 2) {
+      const roof = new THREE.Mesh(new THREE.ConeGeometry(1.25, 0.65, 4), matGold);
+      roof.rotation.y = Math.PI / 4;
+      roof.position.y = 0.4 + 1.32 * scale;
+      g.add(roof);
+    }
+  } else if (wonderId === "mausoleum") {
+    const tomb = new THREE.Mesh(new THREE.BoxGeometry(1.3, 0.9 * scale, 1.3), matMarble);
+    tomb.position.y = 0.35 + 0.45 * scale;
+    const spire = new THREE.Mesh(new THREE.ConeGeometry(0.95, 1.15 * scale, 4), matSand);
+    spire.rotation.y = Math.PI / 4;
+    spire.position.y = 0.35 + 1.35 * scale;
+    g.add(tomb, spire);
+    if (s >= 3) {
+      const crown = new THREE.Mesh(new THREE.OctahedronGeometry(0.28), matGold);
+      crown.position.y = 0.45 + 2.0 * scale;
+      g.add(crown);
+    }
+  } else if (wonderId === "colossus") {
+    const legL = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.18, 1.1 * scale, 6), matBronze);
+    legL.position.set(-0.36, 0.35 + 0.52 * scale, 0);
+    const legR = legL.clone();
+    legR.position.x = 0.36;
+    const body = new THREE.Mesh(new THREE.CylinderGeometry(0.34, 0.28, 0.95 * scale, 7), matBronze);
+    body.position.y = 0.35 + 1.35 * scale;
+    const torch = new THREE.Mesh(new THREE.SphereGeometry(0.24, 8, 8), matGold);
+    torch.position.set(0.45, 0.55 + 2.05 * scale, 0);
+    g.add(legL, legR, body, torch);
+  } else {
+    // Lighthouse of Alexandria
+    const t1 = new THREE.Mesh(new THREE.BoxGeometry(1.1, 0.9 * scale, 1.1), matMarble);
+    t1.position.y = 0.35 + 0.45 * scale;
+    const t2 = new THREE.Mesh(new THREE.CylinderGeometry(0.42, 0.52, 0.85 * scale, 8), matMarble);
+    t2.position.y = 0.35 + 1.25 * scale;
+    const beacon = new THREE.Mesh(new THREE.OctahedronGeometry(0.32), matGold);
+    beacon.position.y = 0.45 + 1.95 * scale;
+    g.add(t1, t2, beacon);
+  }
+
+  return g;
+}
+
 export function createWorldMapScene() {
   const scene = new THREE.Scene();
   scene.fog = new THREE.FogExp2(0xcde5f5, 0.0038);
@@ -653,7 +751,11 @@ export function createWorldMapScene() {
       "|" +
       (state.social?.playerAllianceId || "") +
       "|" +
-      world.colonySpots.map((s) => s.claimedBy || "").join(",");
+      world.colonySpots.map((s) => s.claimedBy || "").join(",") +
+      "|" +
+      (state.wonders?.unlocked ? "U" : "L") +
+      "|" +
+      Object.values(state.wonders?.sites || {}).map((w) => `${w.stage}:${w.ownerAllianceId || ""}`).join(",");
     if (sig === lastMarkerSig) return;
     lastMarkerSig = sig;
 

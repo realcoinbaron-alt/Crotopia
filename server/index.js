@@ -1,4 +1,5 @@
 import { buildServerRankings } from "../js/game/rankings.js";
+import { createInitialWondersState, donateToWonder, tickWonders } from "../js/game/wonders.js";
 /**
  * Authoritative Shared-World Crotopia Multiplayer Server.
  * Imports the EXACT SAME pure js/game/* modules as the browser client.
@@ -261,6 +262,19 @@ function handlePlayerAction(pName, action, now) {
   const city = getActiveCity(st);
 
   // Intercept PvP actions targeting another real player's city
+  if (action.type === "donateWonder") {
+    if (!db.wonders) db.wonders = createInitialWondersState(now);
+    const st = db.players[pName];
+    st.wonders = db.wonders;
+    const city = getActiveCity(st);
+    const res = donateToWonder(st, city, action, now);
+    if (res.ok) {
+      db.wonders = st.wonders;
+      saveDb();
+    }
+    return res;
+  }
+
   if (action.type === "sendAttack" || action.type === "sendSupport") {
     const pvpTarget = findPlayerCityById(action.targetId);
     if (pvpTarget && pvpTarget.playerName !== pName) {

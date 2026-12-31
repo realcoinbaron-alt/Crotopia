@@ -1,3 +1,5 @@
+import { WONDER_CONFIG, getWonderStageCost } from "../js/game/data/wonders.js";
+import { getWonderStandings } from "../js/game/wonders.js";
 import { computePlayerPoints, computeRankings, buildServerRankings } from "../js/game/rankings.js";
 import test from "node:test";
 import assert from "node:assert/strict";
@@ -173,4 +175,49 @@ test("Rankings compute Players, Alliances, Attackers, Defenders, Season & Server
   assert.ok(r.attackers.some((p) => p.isSelf && p.attackPoints === 240));
   assert.ok(r.defenders.some((p) => p.isSelf && p.defensePoints === 110));
   assert.ok(r.season.length >= 2);
+});
+
+test("Wonders of the World: unlock, island validation, timestamped stages, AI race, and 4-wonder victory + Hall of Fame", () => {
+  const t0 = 1700000000000;
+  const s = createInitialState(t0);
+  // Before unlock -> cannot donate
+  applyAction(s, { type: "createAlliance", name: "Olympian Builders" }, t0);
+  let r = applyAction(s, { type: "donateWonder", wonderId: "lighthouse", wood: 100, stone: 100, silver: 100 }, t0);
+  assert.equal(r.ok, false);
+
+  // Unlock via world time elapsed
+  const tUnlock = t0 + WONDER_CONFIG.unlockAfterMs + 1000;
+  tickState(s, tUnlock);
+  assert.equal(s.wonders.unlocked, true);
+
+  // Must own a city on wonder island (player owns Delos -> lighthouse OK, Crete -> pyramid rejected)
+  const badIsland = applyAction(s, { type: "donateWonder", wonderId: "pyramid", wood: 100, stone: 100, silver: 100 }, tUnlock);
+  assert.equal(badIsland.ok, false);
+
+  // Donate full Stage 1 cost to Lighthouse on Delos
+  const city = getActiveCity(s);
+  const c1 = getWonderStageCost(1);
+  city.resources = { wood: c1.wood + 50, stone: c1.stone + 50, silver: c1.silver + 50 };
+  r = applyAction(s, { type: "donateWonder", wonderId: "lighthouse", wood: c1.wood, stone: c1.stone, silver: c1.silver }, tUnlock);
+  assert.equal(r.ok, true);
+  assert.equal(r.startedBuild, true);
+  assert.ok(s.wonders.sites.lighthouse.buildEndsAt > tUnlock);
+
+  // Advance timestamp past build completion -> Stage 1 done!
+  const tDone = s.wonders.sites.lighthouse.buildEndsAt + 1000;
+  tickState(s, tDone);
+  assert.equal(s.wonders.sites.lighthouse.stage, 1);
+  assert.ok(getWonderStandings(s).some((row) => row.isSelf && row.totalStages >= 1));
+
+  // Complete 4 wonders -> triggers World Victory + Hall of Fame entry
+  const allyId = s.social.playerAllianceId;
+  for (const wid of ["lighthouse", "pyramid", "gardens", "zeus"]) {
+    s.wonders.sites[wid].ownerAllianceId = allyId;
+    s.wonders.sites[wid].ownerAllianceName = "Olympian Builders";
+    s.wonders.sites[wid].stage = WONDER_CONFIG.maxStage;
+  }
+  tickState(s, tDone + 5000);
+  assert.ok(s.wonders.winner);
+  assert.equal(s.wonders.winner.allianceName, "Olympian Builders");
+  assert.equal(s.wonders.hallOfFame.length, 1);
 });

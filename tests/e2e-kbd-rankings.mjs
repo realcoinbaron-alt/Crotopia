@@ -171,14 +171,30 @@ try {
   });
   const rc = JSON.parse(rankCheck.result.value);
   assert.equal(rc.hasSelf, true, "Rankings must highlight the player's own row");
-  assert.deepEqual(rc.tabs, ["players", "alliances", "attackers", "defenders", "season"]);
+  assert.deepEqual(rc.tabs, ["players", "alliances", "attackers", "defenders", "season", "wonders"]);
 
   // Capture rankings.png at 390x844!
   const rShot = await cdp.send("Page.captureScreenshot", { format: "png" });
   writeFileSync(`${SHOTS}/rankings.png`, Buffer.from(rShot.data, "base64"));
 
   // Switch through tabs & tap a row to jump to World Map
-  for (const t of ["alliances", "attackers", "defenders", "season", "players"]) {
+  // Unlock wonders in-memory & capture wonders.png!
+  await cdp.send("Runtime.evaluate", {
+    expression: `(() => {
+      const st = window.__CROTOPIA__.store.getState();
+      st.wonders.unlocked = true;
+      st.wonders.sites.lighthouse.stage = 3;
+      st.wonders.sites.lighthouse.ownerAllianceName = "Cronos Phalanx";
+      st.wonders.sites.pyramid.stage = 2;
+      st.wonders.sites.pyramid.ownerAllianceName = "Delian League";
+      window.__CROTOPIA__.openRankings("wonders");
+    })()`,
+  });
+  await sleep(300);
+  const wShot = await cdp.send("Page.captureScreenshot", { format: "png" });
+  writeFileSync(`${SHOTS}/wonders.png`, Buffer.from(wShot.data, "base64"));
+
+  for (const t of ["alliances", "attackers", "defenders", "season", "wonders", "players"]) {
     await cdp.send("Runtime.evaluate", { expression: `document.querySelector('[data-rank-tab="${t}"]').click();` });
     await sleep(150);
   }

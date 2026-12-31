@@ -1,3 +1,4 @@
+import { createInitialWondersState, donateToWonder, tickWonders } from "./wonders.js";
 /**
  * Pure, serializable, versioned game state and action/command dispatcher.
  * Zero Three.js or DOM dependencies — runs unchanged in Node & browser.
@@ -29,7 +30,7 @@ import { QUEST_DEFS, evaluateQuests } from "./quests.js";
 
 export const STORAGE_KEY = "crotopia_state";
 export const LEGACY_STORAGE_KEY = "grepolis_polis_state_v1";
-export const STATE_VERSION = 12;
+export const STATE_VERSION = 13;
 export const MAX_BUILD_QUEUE = 2;
 export const MAX_RECRUIT_QUEUE = 4;
 
@@ -108,6 +109,7 @@ export function createInitialState(now = Date.now(), seed = 133742) {
     movements: [],
     stationedSupport: [],
     reports: [],
+    wonders: createInitialWondersState(now),
     social: createInitialSocial(now),
   };
 }
@@ -531,8 +533,9 @@ export function tickState(state, now = Date.now()) {
 
   tickAiCities(state, now);
 
+  const wonderEvents = tickWonders(state, now);
   const questUnlocked = evaluateQuests(state);
-  return { completedBuilds, trainedUnits, completedResearch, newReports, questUnlocked };
+  return { completedBuilds, trainedUnits, completedResearch, newReports, wonderEvents, questUnlocked };
 }
 
 /**
@@ -1246,6 +1249,10 @@ export function applyAction(state, action, now = Date.now()) {
     state.social.messages.unshift({ id: `msg_${now}_${randomInt(state, 10, 99)}`, from: state.playerName || "Archon", to, text, at: now });
     if (state.social.messages.length > 30) state.social.messages.length = 30;
     return { ok: true };
+  }
+
+  if (action.type === "donateWonder") {
+    return donateToWonder(state, city, action, now);
   }
 
   if (action.type === "marketTrade") {

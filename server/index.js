@@ -1,3 +1,4 @@
+import { buildServerRankings } from "../js/game/rankings.js";
 /**
  * Authoritative Shared-World Crotopia Multiplayer Server.
  * Imports the EXACT SAME pure js/game/* modules as the browser client.
@@ -101,6 +102,7 @@ function syncSharedIntoPlayerState(pName) {
   const st = db.players[pName];
   if (!st) return;
   const pubCities = buildPublicPlayerCities();
+  const rankings = buildServerRankings(db);
   // Exclude player's own cities from rival playerCities map
   const rivals = {};
   for (const [cid, info] of Object.entries(pubCities)) {

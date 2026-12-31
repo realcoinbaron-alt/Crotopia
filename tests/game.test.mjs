@@ -1,3 +1,4 @@
+import { computePlayerPoints, computeRankings, buildServerRankings } from "../js/game/rankings.js";
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
@@ -149,4 +150,27 @@ test("Home-island village raid resolves deterministically, updates quest stats, 
 
   tickState(s, t0 + 60000);
   assert.ok(s.reports.some((rep) => rep.isVillageRaid && rep.attackerWon));
+});
+
+test("Rankings compute Players, Alliances, Attackers, Defenders, Season & Server broadcast", () => {
+  const t0 = 1700000000000;
+  const s = createInitialState(t0);
+  s.playerName = "CoinBaron";
+  s.stats.attackFightPoints = 240;
+  s.stats.defenseFightPoints = 110;
+  applyAction(s, { type: "createAlliance", name: "Cronos Phalanx" }, t0);
+
+  const pts = computePlayerPoints(s);
+  assert.ok(pts > 400);
+
+  const srvRank = buildServerRankings({ players: { CoinBaron: s } });
+  assert.equal(srvRank.players.length, 1);
+  assert.equal(srvRank.players[0].name, "CoinBaron");
+
+  const r = computeRankings(s, srvRank);
+  assert.ok(r.players.some((p) => p.isSelf && p.name === "CoinBaron"));
+  assert.ok(r.alliances.some((a) => a.isSelf && a.name === "Cronos Phalanx"));
+  assert.ok(r.attackers.some((p) => p.isSelf && p.attackPoints === 240));
+  assert.ok(r.defenders.some((p) => p.isSelf && p.defensePoints === 110));
+  assert.ok(r.season.length >= 2);
 });

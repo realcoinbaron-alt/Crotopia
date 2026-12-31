@@ -20,7 +20,7 @@ function formatTimeLeft(ms) {
 /**
  * Manages the top resource HUD, active quest widget, build/recruit queue pill, army button, and toasts.
  */
-export function createHud(store, { onOpenSenate, onOpenBarracks, onOpenHarbor, onToggleMap, onOpenSocial, onOpenReports, onGuideQuest, onOpenQuestList } = {}) {
+export function createHud(store, { onOpenSenate, onOpenBarracks, onOpenHarbor, onToggleMap, onOpenSocial, onOpenReports, onOpenRankings, onGuideQuest, onOpenQuestList } = {}) {
   const elWood = document.getElementById("res-wood");
   const elStone = document.getElementById("res-stone");
   const elSilver = document.getElementById("res-silver");
@@ -176,6 +176,19 @@ export function createHud(store, { onOpenSenate, onOpenBarracks, onOpenHarbor, o
     document.getElementById("game-root").appendChild(elRepFab);
   }
   elRepFab.addEventListener("click", () => onOpenReports?.());
+
+  let elRankFab = document.getElementById("rank-fab");
+  if (!elRankFab) {
+    elRankFab = document.createElement("button");
+    elRankFab.id = "rank-fab";
+    elRankFab.className = "map-fab";
+    elRankFab.style.left = "max(222px, calc(env(safe-area-inset-left) + 212px))";
+    elRankFab.textContent = "🏆";
+    elRankFab.title = "Rankings / Leaderboards";
+    elRankFab.setAttribute("aria-label", "Rankings");
+    document.getElementById("game-root").appendChild(elRankFab);
+  }
+  elRankFab.addEventListener("click", () => onOpenRankings?.());
 
   elArmyFab.addEventListener("click", () => {
     onOpenBarracks?.();

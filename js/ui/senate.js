@@ -25,6 +25,7 @@ import {
 import { MAX_BUILD_QUEUE, MAX_RECRUIT_QUEUE, getActiveCity } from "../game/state.js";
 import { getAllQuests } from "../game/quests.js";
 import { computeTravelSec } from "../game/combat.js";
+import { computeRankings } from "../game/rankings.js";
 
 function formatDuration(sec) {
   if (sec < 60) return `${sec}s`;
@@ -43,7 +44,7 @@ function formatLeft(ms) {
  * - Barracks recruitment & unit roster popup
  * - Full Senate upgrade panel
  */
-export function createSenateUI(store, { onClose, showToast, onGuideQuest } = {}) {
+export function createSenateUI(store, { onClose, showToast, onGuideQuest, onSelectRankTarget } = {}) {
   const backdrop = document.getElementById("popup-backdrop");
   const card = document.getElementById("popup-card");
 
@@ -125,6 +126,12 @@ export function createSenateUI(store, { onClose, showToast, onGuideQuest } = {})
     render(store.getState());
   }
 
+  function openRankings(tab = "players") {
+    activeMode = { kind: "rankings", tab };
+    backdrop.classList.remove("hidden");
+    render(store.getState(), Date.now(), { force: true });
+  }
+
   function openQuestList() {
     activeMode = { kind: "quests" };
     backdrop.classList.remove("hidden");
@@ -169,7 +176,7 @@ export function createSenateUI(store, { onClose, showToast, onGuideQuest } = {})
   function openSocial(tab = "alliance") {
     activeMode = { kind: "social", tab };
     backdrop.classList.remove("hidden");
-    render(store.getState());
+    render(store.getState(), Date.now(), { force: true });
   }
 
   function openReports() {
@@ -850,6 +857,75 @@ export function createSenateUI(store, { onClose, showToast, onGuideQuest } = {})
     `;
   }
 
+  function renderRankingsView(state, tab) {
+    const data = computeRankings(state, state.world?.rankings || null);
+    const tabs = [
+      { id: "players", label: "Players" },
+      { id: "alliances", label: "Allies" },
+      { id: "attackers", label: "⚔️ Atk" },
+      { id: "defenders", label: "🛡️ Def" },
+      { id: "season", label: "📅 Week" },
+    ];
+    const tabHtml = tabs
+      .map(
+        (t) =>
+          `<button class="tab-btn ${tab === t.id ? "active" : ""}" data-rank-tab="${t.id}">${t.label}</button>`
+      )
+      .join("");
+
+    const list = data[tab] || data.players;
+    const visibleList = list.slice(0, 20).map((row, idx) => ({ row, rank: idx + 1 }));
+    if (!visibleList.some((x) => x.row.isSelf)) {
+      const selfIdx = list.findIndex((r) => r.isSelf);
+      if (selfIdx >= 0) visibleList.push({ row: list[selfIdx], rank: selfIdx + 1 });
+    }
+    const rowsHtml = visibleList
+      .map(({ row, rank }) => {
+        const idx = rank - 1;
+        const medal = idx === 0 ? "🥇" : idx === 1 ? "🥈" : idx === 2 ? "🥉" : `#${idx + 1}`;
+        const val =
+          tab === "attackers"
+            ? `${row.attackPoints} FP`
+            : tab === "defenders"
+            ? `${row.defensePoints} FP`
+            : tab === "season"
+            ? `${row.seasonPoints} SP`
+            : `${row.points} pts`;
+        const sub =
+          tab === "alliances"
+            ? `${row.members} member${row.members === 1 ? "" : "s"} · ${row.cities} cit${row.cities === 1 ? "y" : "ies"}`
+            : `${row.alliance !== "—" ? row.alliance + " · " : ""}${row.cities} cit${row.cities === 1 ? "y" : "ies"}${row.isRealPlayer ? " · Player" : " · AI"}`;
+        return `
+          <button class="rank-row ${row.isSelf ? "rank-row-self" : ""}" data-rank-jump="${row.targetCityId}:${row.x}:${row.z}">
+            <span class="rank-pos">${medal}</span>
+            <div class="rank-main">
+              <div class="rank-name">${row.name}${row.isSelf ? " (You)" : ""}</div>
+              <div class="rank-sub">${sub}</div>
+            </div>
+            <span class="rank-pts">${val}</span>
+          </button>
+        `;
+      })
+      .join("");
+
+    card.innerHTML = `
+      <div class="popup-header">
+        <div class="popup-title-wrap">
+          <span class="popup-icon">🏆</span>
+          <div>
+            <h2 class="popup-title">Crotopia Rankings</h2>
+            <div class="popup-subtitle">${tab === "season" ? "Weekly Season 1 Leaderboard" : "Tap any row to view on World Map"}</div>
+          </div>
+        </div>
+        <button class="btn-close" data-close="true" aria-label="Close">✕</button>
+      </div>
+      <div class="popup-body">
+        <div class="tab-bar" style="flex-wrap:wrap">${tabHtml}</div>
+        <div class="senate-list">${rowsHtml || '<p class="building-desc">No rankings yet.</p>'}</div>
+      </div>
+    `;
+  }
+
   function renderRaidResultView(report) {
     if (!report) return;
     card.innerHTML = `
@@ -1075,7 +1151,7 @@ export function createSenateUI(store, { onClose, showToast, onGuideQuest } = {})
           tab === "alliance"
             ? `
               <div class="popup-actions">
-                <input id="al-name-input" type="text" placeholder="New alliance name..." style="flex:1;padding:8px 10px;border-radius:8px;border:1px solid #c89d4c" />
+                <input id="al-name-input" type="text" autocomplete="off" enterkeyhint="done" placeholder="New alliance name..." style="flex:1;padding:8px 10px;border-radius:8px;border:1px solid #c89d4c" />
                 <button class="btn-train" data-create-al="true">Found</button>
               </div>
               <div class="senate-list">${alList}</div>
@@ -1084,14 +1160,14 @@ export function createSenateUI(store, { onClose, showToast, onGuideQuest } = {})
             ? `
               <div class="queue-section" style="max-height:220px;overflow-y:auto">${chatHtml}</div>
               <div class="popup-actions">
-                <input id="chat-input" type="text" placeholder="Message alliance..." style="flex:1;padding:8px 10px;border-radius:8px;border:1px solid #c89d4c" />
+                <input id="chat-input" type="text" autocomplete="off" enterkeyhint="send" placeholder="Message alliance..." style="flex:1;padding:8px 10px;border-radius:8px;border:1px solid #c89d4c" />
                 <button class="btn-train" data-send-chat="true">Send</button>
               </div>
             `
             : `
               <div class="popup-actions">
-                <input id="pm-to-input" type="text" placeholder="To (e.g. Pericles)" style="width:38%;padding:8px;border-radius:8px;border:1px solid #c89d4c" />
-                <input id="pm-text-input" type="text" placeholder="Message..." style="flex:1;padding:8px;border-radius:8px;border:1px solid #c89d4c" />
+                <input id="pm-to-input" type="text" autocomplete="off" enterkeyhint="next" placeholder="To (e.g. Pericles)" style="width:38%;padding:8px;border-radius:8px;border:1px solid #c89d4c" />
+                <input id="pm-text-input" type="text" autocomplete="off" enterkeyhint="send" placeholder="Message..." style="flex:1;padding:8px;border-radius:8px;border:1px solid #c89d4c" />
                 <button class="btn-train" data-send-pm="true">Send</button>
               </div>
               <div class="senate-list">${msgHtml}</div>
@@ -1233,8 +1309,15 @@ export function createSenateUI(store, { onClose, showToast, onGuideQuest } = {})
     `;
   }
 
-  function render(state, now = Date.now()) {
+  function isTypingInCard() {
+    const el = document.activeElement;
+    return !!(el && card.contains(el) && (el.tagName === "INPUT" || el.tagName === "TEXTAREA"));
+  }
+
+  function render(state, now = Date.now(), { force = false } = {}) {
     if (!activeMode) return;
+    // CRITICAL mobile keyboard fix: never destroy a focused input during 250ms tick re-renders!
+    if (!force && isTypingInCard()) return;
     const city = getActiveCity(state);
     if (activeMode.kind === "senate") {
       renderSenateView(city, now);
@@ -1252,6 +1335,8 @@ export function createSenateUI(store, { onClose, showToast, onGuideQuest } = {})
       renderQuestListView(state);
     } else if (activeMode.kind === "raidResult") {
       renderRaidResultView(activeMode.report);
+    } else if (activeMode.kind === "rankings") {
+      renderRankingsView(state, activeMode.tab || "players");
     } else if (activeMode.kind === "aiCity") {
       renderAiCityView(state, activeMode.aiId);
     } else if (activeMode.kind === "reports") {
@@ -1307,7 +1392,7 @@ export function createSenateUI(store, { onClose, showToast, onGuideQuest } = {})
       const name = document.getElementById("al-name-input")?.value || "";
       const r = store.dispatch({ type: "createAlliance", name, tag: name.slice(0, 3) });
       showToast?.(r.ok ? `🤝 Founded ${r.alliance.name}!` : r.error);
-      render(store.getState());
+      render(store.getState(), Date.now(), { force: true });
       return;
     }
     const jAl = e.target.closest("[data-join-al]");
@@ -1327,7 +1412,7 @@ export function createSenateUI(store, { onClose, showToast, onGuideQuest } = {})
       const text = document.getElementById("chat-input")?.value || "";
       const r = store.dispatch({ type: "sendAllianceChat", text });
       if (!r.ok) showToast?.(r.error);
-      render(store.getState());
+      render(store.getState(), Date.now(), { force: true });
       return;
     }
     if (e.target.closest("[data-send-pm]")) {
@@ -1335,7 +1420,7 @@ export function createSenateUI(store, { onClose, showToast, onGuideQuest } = {})
       const text = document.getElementById("pm-text-input")?.value || "";
       const r = store.dispatch({ type: "sendMessage", to, text });
       showToast?.(r.ok ? `✉️ Sent message to ${to}` : r.error);
-      render(store.getState());
+      render(store.getState(), Date.now(), { force: true });
       return;
     }
     if (e.target.closest("[data-open-reports]")) {
@@ -1461,6 +1546,19 @@ export function createSenateUI(store, { onClose, showToast, onGuideQuest } = {})
       } else {
         showToast?.(r.error);
       }
+      return;
+    }
+    const rankTab = e.target.closest("[data-rank-tab]");
+    if (rankTab) {
+      activeMode = { kind: "rankings", tab: rankTab.getAttribute("data-rank-tab") };
+      render(store.getState(), Date.now(), { force: true });
+      return;
+    }
+    const rankJump = e.target.closest("[data-rank-jump]");
+    if (rankJump) {
+      const [cid, xs, zs] = rankJump.getAttribute("data-rank-jump").split(":");
+      close();
+      onSelectRankTarget?.({ targetCityId: cid, x: Number(xs) || 0, z: Number(zs) || 0 });
       return;
     }
     const vDem = e.target.closest("[data-village-demand]");
@@ -1635,6 +1733,8 @@ export function createSenateUI(store, { onClose, showToast, onGuideQuest } = {})
   });
 
   window.addEventListener("keydown", (e) => {
+    const t = e.target;
+    if (t && (t.tagName === "INPUT" || t.tagName === "TEXTAREA")) return;
     if (e.key === "Escape" && activeMode) close();
   });
 
@@ -1645,6 +1745,7 @@ export function createSenateUI(store, { onClose, showToast, onGuideQuest } = {})
     openAcademy,
     openTemple,
     openVillage,
+    openRankings,
     openQuestList,
     openRaidResult,
     setGuideSelector,

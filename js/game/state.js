@@ -103,7 +103,7 @@ export function createInitialState(now = Date.now(), seed = 133742) {
     createdAt: now,
     lastTickAt: now,
     quests,
-    stats: { demandedCount: 0, raidedCount: 0, reportsRead: 0, spellsCast: 0, aiAttacksSent: 0 },
+    stats: { demandedCount: 0, raidedCount: 0, reportsRead: 0, spellsCast: 0, aiAttacksSent: 0, attackFightPoints: 0, defenseFightPoints: 0 },
     world: createInitialWorld(now),
     movements: [],
     stationedSupport: [],

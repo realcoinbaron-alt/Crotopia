@@ -855,3 +855,89 @@ html, body {
 }
 
 .btn-quest-mini:active { transform: scale(0.97); }
+
+/* Rankings FAB */
+.map-fab#rank-fab {
+  left: max(222px, calc(env(safe-area-inset-left) + 212px));
+}
+
+/* Mobile Keyboard Safety: keep inputs above Android/iOS soft keyboard & never auto-zoom */
+.popup-body input,
+.popup-body textarea,
+.popup-card input,
+.popup-card textarea {
+  min-height: 44px;
+  font-size: 16px !important;
+  touch-action: manipulation;
+  -webkit-user-select: text;
+  user-select: text;
+}
+
+.popup-backdrop.kbd-open {
+  align-items: flex-start;
+  padding-top: max(10px, env(safe-area-inset-top));
+  padding-bottom: var(--vv-keyboard-offset, 0px);
+}
+
+.popup-backdrop.kbd-open .popup-card {
+  max-height: calc(var(--vv-height, 100dvh) - 20px);
+}
+
+/* Leaderboard / Rankings Rows */
+.rank-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 10px 12px;
+  min-height: 52px;
+  border-radius: 12px;
+  background: rgba(255, 255, 255, 0.06);
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  cursor: pointer;
+  text-align: left;
+  width: 100%;
+  color: inherit;
+}
+
+.rank-row:active {
+  transform: scale(0.98);
+}
+
+.rank-row-self {
+  background: rgba(212, 162, 67, 0.24);
+  border: 1.5px solid var(--border-gold);
+}
+
+.rank-pos {
+  min-width: 30px;
+  font-weight: 900;
+  font-size: 15px;
+  color: var(--gold-bright);
+  text-align: center;
+}
+
+.rank-main {
+  flex: 1;
+  min-width: 0;
+}
+
+.rank-name {
+  font-weight: 800;
+  font-size: 14px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.rank-sub {
+  font-size: 12px;
+  opacity: 0.8;
+}
+
+.rank-pts {
+  font-weight: 900;
+  font-size: 14px;
+  color: #f7cf52;
+  white-space: nowrap;
+}

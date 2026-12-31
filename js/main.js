@@ -77,6 +77,7 @@ function boot() {
       clearGuide();
       senateUI.openReports();
     },
+    onOpenRankings: () => senateUI.openRankings("players"),
     onGuideQuest: (qid) => startQuestGuide(qid),
     onOpenQuestList: () => senateUI.openQuestList(),
   });
@@ -177,6 +178,17 @@ function boot() {
     onClose: () => buildings.setSelected(null),
     showToast: hud.showToast,
     onGuideQuest: (qid) => startQuestGuide(qid),
+    onSelectRankTarget: ({ targetCityId, x, z }) => {
+      transitionView("map", () => {
+        cameraCtrl.glideTo({ x, z }, 38);
+        const st = store.getState();
+        if (st.world?.aiCities?.[targetCityId]) {
+          senateUI.openAiCity(targetCityId);
+        } else if (st.world?.playerCities?.[targetCityId]) {
+          senateUI.openAiCity(targetCityId);
+        }
+      });
+    },
   });
 
   // 6. Raycasting for building tap selection
@@ -287,12 +299,50 @@ function boot() {
   });
 
   // Resize handling
+    let isKeyboardOpen = false;
+  let resizeTimer = null;
+  const backdropEl = document.getElementById("popup-backdrop");
+
+  function applyViewportResize() {
+    // Only resize existing renderer & camera — NEVER recreate WebGL context!
+    const w = window.innerWidth;
+    const h = window.innerHeight;
+    if (w > 0 && h > 0) {
+      camera.aspect = w / h;
+      camera.updateProjectionMatrix();
+      renderer.setSize(w, h, false);
+    }
+  }
+
   window.addEventListener("resize", () => {
-    camera.aspect = window.innerWidth / window.innerHeight;
-    camera.updateProjectionMatrix();
-    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
-    renderer.setSize(window.innerWidth, window.innerHeight);
+    if (resizeTimer) clearTimeout(resizeTimer);
+    resizeTimer = setTimeout(applyViewportResize, 150);
   });
+
+  // Mobile soft-keyboard protection (Xiaomi Android Chrome, iOS Safari)
+  function syncKeyboardState() {
+    const el = document.activeElement;
+    const typing = !!(el && (el.tagName === "INPUT" || el.tagName === "TEXTAREA"));
+    const vv = window.visualViewport;
+    const vvHeight = vv ? vv.height : window.innerHeight;
+    const kbdOffset = vv ? Math.max(0, window.innerHeight - vv.height - vv.offsetTop) : 0;
+    isKeyboardOpen = typing || kbdOffset > 110;
+    document.documentElement.style.setProperty("--vv-height", `${Math.round(vvHeight)}px`);
+    document.documentElement.style.setProperty("--vv-keyboard-offset", `${Math.round(kbdOffset)}px`);
+    if (backdropEl) backdropEl.classList.toggle("kbd-open", isKeyboardOpen);
+    if (typing && el.scrollIntoView) {
+      setTimeout(() => el.scrollIntoView({ block: "nearest", behavior: "smooth" }), 60);
+    }
+  }
+
+  document.addEventListener("focusin", (e) => {
+    if (e.target && (e.target.tagName === "INPUT" || e.target.tagName === "TEXTAREA")) syncKeyboardState();
+  });
+  document.addEventListener("focusout", () => setTimeout(syncKeyboardState, 80));
+  if (window.visualViewport) {
+    window.visualViewport.addEventListener("resize", syncKeyboardState);
+    window.visualViewport.addEventListener("scroll", syncKeyboardState);
+  }
 
   // Expose lightweight debug hook for automated testing / multiplayer inspection
   window.__CROTOPIA__ = {
@@ -328,6 +378,7 @@ function boot() {
     transitionView: (m) => transitionView(m),
     startQuestGuide: (qid) => startQuestGuide(qid),
     openQuestList: () => senateUI.openQuestList(),
+    openRankings: (tab) => senateUI.openRankings(tab),
     openVillage: (id) => senateUI.openVillage(id),
     openAiCity: (id) => senateUI.openAiCity(id),
     openReports: () => senateUI.openReports(),
@@ -365,6 +416,9 @@ function boot() {
     requestAnimationFrame(animate);
     const dt = Math.min(clock.getDelta(), 0.05);
     const elapsed = clock.elapsedTime;
+
+    // Pause heavy 3D WebGL rendering while the mobile soft keyboard is open!
+    if (isKeyboardOpen) return;
 
     cameraCtrl.update(dt);
     island.update(elapsed);

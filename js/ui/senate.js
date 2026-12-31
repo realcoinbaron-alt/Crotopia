@@ -27,7 +27,7 @@ import { getAllQuests } from "../game/quests.js";
 import { computeTravelSec } from "../game/combat.js";
 import { computeRankings } from "../game/rankings.js";
 import { WONDER_CONFIG, WONDER_DEFS, getWonderStageCost } from "../game/data/wonders.js";
-import { getWonderStandings, canDonateToWonder } from "../game/wonders.js";
+import { getWonderStandings, canDonateToWonder, getWonderUnlockProgress } from "../game/wonders.js";
 
 function formatDuration(sec) {
   if (sec < 60) return `${sec}s`;
@@ -868,19 +868,17 @@ export function createSenateUI(store, { onClose, showToast, onGuideQuest, onSele
   function renderRankingsView(state, tab) {
     const data = computeRankings(state, state.world?.rankings || null);
     const tabs = [
-      { id: "players", label: "Players" },
-      { id: "alliances", label: "Allies" },
-      { id: "attackers", label: "⚔️ Atk" },
-      { id: "defenders", label: "🛡️ Def" },
-      { id: "season", label: "📅 Week" },
-      { id: "wonders", label: "🏛️ Wonders" },
+      { id: "players", icon: "👤", label: "Players" },
+      { id: "alliances", icon: "🤝", label: "Alliances" },
+      { id: "attackers", icon: "⚔️", label: "Attackers" },
+      { id: "defenders", icon: "🛡️", label: "Defenders" },
+      { id: "season", icon: "📅", label: "Weekly" },
+      { id: "wonders", icon: "🏛️", label: "Wonders" },
     ];
-    const tabHtml = tabs
-      .map(
-        (t) =>
-          `<button class="tab-btn ${tab === t.id ? "active" : ""}" data-rank-tab="${t.id}">${t.label}</button>`
-      )
-      .join("");
+    const tabHtml = tabs.map((t) =>
+      '<button class="tab-btn ' + (tab === t.id ? "active" : "") + '" data-rank-tab="' + t.id +
+      '" aria-pressed="' + (tab === t.id) + '"><span aria-hidden="true">' + t.icon + '</span><span>' + t.label + '</span></button>'
+    ).join("");
 
     if (tab === "wonders") {
       renderWondersView(state, null, Date.now(), tabHtml);
@@ -933,120 +931,134 @@ export function createSenateUI(store, { onClose, showToast, onGuideQuest, onSele
         <button class="btn-close" data-close="true" aria-label="Close">✕</button>
       </div>
       <div class="popup-body">
-        <div class="tab-bar" style="flex-wrap:wrap">${tabHtml}</div>
+        <div class="tab-bar rank-tabs">${tabHtml}</div>
         <div class="senate-list">${rowsHtml || '<p class="building-desc">No rankings yet.</p>'}</div>
       </div>
     `;
   }
 
+  function escapeWonderText(value) {
+    return String(value ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
+  }
+
   function renderWondersView(state, focusWonderId, now, rankTabHtml = null) {
     const wState = state.wonders;
     const unlocked = !!wState?.unlocked;
-    const winner = wState?.winner;
-    const standings = getWonderStandings(state);
+    const winner = unlocked ? wState?.winner : null;
+    const standings = unlocked ? getWonderStandings(state) : [];
+    const tabs = rankTabHtml ? '<div class="tab-bar rank-tabs">' + rankTabHtml + "</div>" : "";
+
+    if (!unlocked) {
+      const p = getWonderUnlockProgress(state, now);
+      const totalMin = Math.ceil(p.remainingMs / 60000);
+      const days = Math.floor(totalMin / 1440);
+      const hours = Math.floor((totalMin % 1440) / 60);
+      const mins = totalMin % 60;
+      const countdown = days > 0 ? days + "d " + hours + "h" : hours > 0 ? hours + "h " + mins + "m" : mins + "m";
+      const pct = Math.min(100, Math.floor((p.topAlliancePoints / p.requiredPoints) * 100));
+      const wonders = WONDER_DEFS.map((def) => {
+        const isl = (state.world?.islands || []).find((i) => i.id === def.islandId);
+        return '<div class="unit-card"><div class="senate-row-name">' + def.icon + " " + def.name +
+          '</div><div class="senate-row-effect">' + (isl?.name || def.islandId) + " · Locked</div></div>";
+      }).join("");
+      card.innerHTML = [
+        '<div class="popup-header"><div class="popup-title-wrap"><span class="popup-icon">🔒</span><div>',
+        '<h2 class="popup-title">Wonders of the World</h2><div class="popup-subtitle">Age of Wonders locked</div>',
+        '</div></div></div><button class="btn-close" data-close="true" aria-label="Close">✕</button></div>',
+        '<div class="popup-body">', tabs,
+        '<div class="unit-card wonder-lock" data-wonders-locked="true">',
+        '<div class="senate-row-name">Unlocks in ' + countdown + "</div>",
+        '<div class="building-desc">Wonders unlock after ' + Math.round(WONDER_CONFIG.unlockAfterMs / 86400000) +
+          " days, or sooner if any alliance reaches " + p.requiredPoints.toLocaleString("en-US") + " points.</div>",
+        '<div class="senate-row-lvl">Top alliance' + (p.topAllianceName ? " (" + escapeWonderText(p.topAllianceName) + ")" : "") +
+          ": " + p.topAlliancePoints.toLocaleString("en-US") + " / " + p.requiredPoints.toLocaleString("en-US") + " points</div>",
+        '<progress class="wonder-progress" max="100" value="' + pct + '" aria-label="Alliance points toward unlock"></progress>',
+        '<div class="building-desc">No alliance can build Wonders until they unlock.</div>',
+        "</div>",
+        '<div class="section-label">The 7 Wonders</div><div class="senate-list">' + wonders + "</div></div>",
+      ].join("");
+      return;
+    }
 
     const victoryHtml = winner
-      ? `
-        <div class="unit-card" style="border:2px solid #f7cf52;background:rgba(212,162,67,0.2)">
-          <div class="senate-row-name">👑 WORLD VICTORY — ${winner.allianceName}!</div>
-          <div class="senate-row-effect">Completed ${winner.wondersCompleted} / ${WONDER_CONFIG.wondersToWin} Wonders of the World and entered the Hall of Fame!</div>
-        </div>
-      `
+      ? '<div class="unit-card" style="border:2px solid #f7cf52;background:rgba(212,162,67,0.2)">' +
+        '<div class="senate-row-name">👑 WORLD VICTORY — ' + escapeWonderText(winner.allianceName) + "!</div>" +
+        '<div class="senate-row-effect">Completed ' + winner.wondersCompleted + " / " + WONDER_CONFIG.wondersToWin +
+        " Wonders of the World and entered the Hall of Fame!</div></div>"
       : "";
 
     const hofHtml = (wState?.hallOfFame || []).length
-      ? `
-        <div class="section-label">🏛️ Hall of Fame</div>
-        <div class="senate-list">
-          ${wState.hallOfFame
-            .map(
-              (h) =>
-                `<div class="unit-card"><div class="senate-row-name">👑 ${h.allianceName} — ${h.worldName}</div><div class="senate-row-effect">${h.wondersCompleted} Wonders Completed</div></div>`
-            )
-            .join("")}
-        </div>
-      `
+      ? '<div class="section-label">🏛️ Hall of Fame</div><div class="senate-list">' + wState.hallOfFame.map((h) =>
+          '<div class="unit-card"><div class="senate-row-name">👑 ' + escapeWonderText(h.allianceName) + " — " + escapeWonderText(h.worldName) +
+          '</div><div class="senate-row-effect">' + h.wondersCompleted + " Wonders Completed</div></div>").join("") + "</div>"
       : "";
 
-    const standingsHtml = standings.length
-      ? standings
-          .map(
-            (st, idx) => `
-            <div class="rank-row ${st.isSelf ? "rank-row-self" : ""}">
-              <span class="rank-pos">#${idx + 1}</span>
-              <div class="rank-main">
-                <div class="rank-name">${st.name}${st.isSelf ? " (Your Alliance)" : ""}</div>
-                <div class="rank-sub">${st.totalStages} total stages built</div>
-              </div>
-              <span class="rank-pts">${st.completed} / ${WONDER_CONFIG.wondersToWin} 🏆</span>
-            </div>
-          `
-          )
-          .join("")
-      : `<p class="building-desc">No alliance has started a Wonder yet. Reach ${WONDER_CONFIG.unlockAlliancePoints} alliance points to unlock the Age of Wonders!</p>`;
+    // Include the player's alliance before its first donation so the live race is complete.
+    const race = [...standings];
+    const mine = state.social?.alliances?.[state.social?.playerAllianceId];
+    if (mine && !race.some((r) => r.id === mine.id)) {
+      race.push({ id: mine.id, name: mine.name, completed: 0, totalStages: 0, isSelf: true });
+    }
+    for (const row of race) {
+      row.funding = Object.values(wState.sites).some((s) => s.ownerAllianceId === row.id &&
+        (s.buildEndsAt || Object.values(s.donated || {}).some((n) => n > 0)));
+    }
+    const standingsHtml = race.length
+      ? race.map((st, idx) =>
+          '<div class="rank-row ' + (st.isSelf ? "rank-row-self" : "") + '"><span class="rank-pos">#' + (idx + 1) +
+          '</span><div class="rank-main"><div class="rank-name">' + escapeWonderText(st.name) + (st.isSelf ? " (You)" : "") +
+          '</div><div class="rank-sub">' + st.totalStages + (st.totalStages === 1 ? " stage built" : " stages built") + (st.funding ? " · contributing" : "") +
+          '</div></div><span class="rank-pts">' + st.completed + " / " + WONDER_CONFIG.wondersToWin + " 🏆</span></div>"
+        ).join("")
+      : '<p class="building-desc">The race is open. No alliance has started a Wonder yet.</p>';
 
-    const sitesHtml = WONDER_DEFS.map((def) => {
-      const site = wState?.sites?.[def.id] || { stage: 0, donated: { wood: 0, stone: 0, silver: 0 } };
+    const ordered = [...WONDER_DEFS].sort((a, b) => Number(b.id === focusWonderId) - Number(a.id === focusWonderId));
+    const sitesHtml = ordered.map((def) => {
+      const site = wState.sites[def.id];
       const done = site.stage >= WONDER_CONFIG.maxStage;
-      const building = site.buildEndsAt && site.buildEndsAt > now;
+      const building = !!site.buildEndsAt && site.buildEndsAt > now;
       const cost = getWonderStageCost(site.stage + 1);
-      const check = canDonateToWonder(state, def.id, now);
+      const check = canDonateToWonder(state, def.id, now, state.world?.alliedWonderIslands || []);
       const isl = (state.world?.islands || []).find((i) => i.id === def.islandId);
       const isFocused = focusWonderId === def.id;
-
-      return `
-        <div class="unit-card" style="${isFocused ? "border:2px solid #f7cf52" : ""}">
-          <div class="unit-card-top">
-            <div>
-              <div class="senate-row-name">${def.icon} ${def.name}</div>
-              <div class="senate-row-effect">${isl?.name || def.islandId} · Stage ${site.stage}/${WONDER_CONFIG.maxStage} · ${site.ownerAllianceName || "Unclaimed"}</div>
-              <div class="senate-row-lvl">${
-                done
-                  ? "✅ COMPLETED (" + def.bonus + ")"
-                  : building
-                  ? "🔨 Building Stage " + (site.stage + 1) + " · " + formatLeft(site.buildEndsAt - now)
-                  : `Next Stage: 🪵${site.donated.wood}/${cost.wood} 🪨${site.donated.stone}/${cost.stone} 🪙${site.donated.silver}/${cost.silver}`
-              }</div>
-            </div>
-            <div class="unit-actions">
-              ${
-                !done && !building && check.ok
-                  ? `<button class="btn-train" data-donate-wonder="${def.id}">Donate</button>`
-                  : ""
-              }
-              ${
-                isl
-                  ? `<button class="btn-train" data-rank-jump="wonder:${isl.x}:${isl.z}">🗺️</button>`
-                  : ""
-              }
-            </div>
-          </div>
-          ${!done && !building && !check.ok && unlocked ? `<div class="senate-row-effect" style="margin-top:4px;opacity:0.75">🔒 ${check.error}</div>` : ""}
-        </div>
-      `;
+      const progress = done
+        ? "✅ Completed (" + def.bonus + ")"
+        : building
+        ? "🔨 Building stage " + (site.stage + 1) + " · " + formatLeft(site.buildEndsAt - now)
+        : winner
+        ? "Race finished"
+        : '<span class="wonder-costs"><span>🪵 ' + site.donated.wood + "/" + cost.wood + '</span><span>🪨 ' +
+          site.donated.stone + "/" + cost.stone + '</span><span>🪙 ' + site.donated.silver + "/" + cost.silver + "</span></span>";
+      return '<div class="unit-card" data-wonder-id="' + def.id + '" style="' + (isFocused ? "border:2px solid #f7cf52" : "") + '">' +
+        '<div class="senate-row-name">' + def.icon + " " + def.name + "</div>" +
+        '<div class="senate-row-effect">' + (isl?.name || def.islandId) + " · Stage " + site.stage + "/" + WONDER_CONFIG.maxStage +
+        " · " + escapeWonderText(site.ownerAllianceName || "Unclaimed") + "</div>" +
+        '<div class="senate-row-lvl">' + progress + "</div>" +
+        (!done && !building && !winner && !check.ok ? '<div class="senate-row-effect">🔒 ' + escapeWonderText(check.error) + "</div>" : "") +
+        '<div class="wonder-actions">' +
+        (!done && !building && check.ok ? '<button class="btn-train wonder-donate" data-donate-wonder="' + def.id + '">Donate resources</button>' : "") +
+        (isl ? '<button class="btn-train" data-rank-jump="wonder:' + isl.x + ":" + isl.z + '" aria-label="Show ' + def.name + ' on world map">🗺️ Map</button>' : "") +
+        "</div></div>";
     }).join("");
 
-    card.innerHTML = `
-      <div class="popup-header">
-        <div class="popup-title-wrap">
-          <span class="popup-icon">🏛️</span>
-          <div>
-            <h2 class="popup-title">Wonders of the World</h2>
-            <div class="popup-subtitle">${unlocked ? "✨ Age of Wonders Active · First to " + WONDER_CONFIG.wondersToWin + " wins!" : "🔒 Unlocks at " + WONDER_CONFIG.unlockAlliancePoints + " Alliance pts"}</div>
-          </div>
-        </div>
-        <button class="btn-close" data-close="true" aria-label="Close">✕</button>
-      </div>
-      <div class="popup-body">
-        ${rankTabHtml ? `<div class="tab-bar" style="flex-wrap:wrap">${rankTabHtml}</div>` : ""}
-        ${victoryHtml}
-        <div class="section-label">Alliance Wonder Race</div>
-        <div class="senate-list">${standingsHtml}</div>
-        <div class="section-label">The 7 Wonders</div>
-        <div class="senate-list">${sitesHtml}</div>
-        ${hofHtml}
-      </div>
-    `;
+    const city = getActiveCity(state);
+    const debugHtml = wState.debug
+      ? '<div class="unit-card wonder-debug" data-wonders-debug="true"><div class="senate-row-name">🧪 Debug mode</div>' +
+        '<div class="building-desc">Separate test world. Your normal save is unchanged. ' +
+        escapeWonderText(city.name) + " has 🪵 " + Math.floor(city.resources.wood).toLocaleString("en-US") +
+        " · 🪨 " + Math.floor(city.resources.stone).toLocaleString("en-US") +
+        " · 🪙 " + Math.floor(city.resources.silver).toLocaleString("en-US") + ".</div></div>"
+      : "";
+
+    card.innerHTML =
+      '<div class="popup-header"><div class="popup-title-wrap"><span class="popup-icon">🏛️</span><div>' +
+      '<h2 class="popup-title">Wonders of the World</h2><div class="popup-subtitle">' +
+      (winner ? "World completed" : "✨ Age of Wonders Active · First to " + WONDER_CONFIG.wondersToWin + " wins!") +
+      '</div></div></div><button class="btn-close" data-close="true" aria-label="Close">✕</button></div>' +
+      '<div class="popup-body">' + tabs + debugHtml + victoryHtml +
+      '<div class="section-label">Alliance Wonder Race</div><div class="senate-list">' + standingsHtml + "</div>" +
+      '<div class="section-label">The 7 Wonders</div><div class="senate-list">' + sitesHtml + "</div>" +
+      hofHtml + "</div>";
   }
 
   function renderRaidResultView(report) {
@@ -1441,6 +1453,10 @@ export function createSenateUI(store, { onClose, showToast, onGuideQuest, onSele
     if (!activeMode) return;
     // CRITICAL mobile keyboard fix: never destroy a focused input during 250ms tick re-renders!
     if (!force && isTypingInCard()) return;
+    const renderKey = JSON.stringify(activeMode);
+    const previousBody = card.querySelector(".popup-body");
+    const previousScroll = previousBody && render.lastKey === renderKey ? previousBody.scrollTop : 0;
+    render.lastKey = renderKey;
     const city = getActiveCity(state);
     if (activeMode.kind === "senate") {
       renderSenateView(city, now);
@@ -1476,6 +1492,10 @@ export function createSenateUI(store, { onClose, showToast, onGuideQuest, onSele
       renderIslandView(state, activeMode.islandId);
     } else {
       renderBuildingView(city, activeMode.buildingId, now);
+    }
+    if (previousScroll) {
+      const body = card.querySelector(".popup-body");
+      if (body) body.scrollTop = previousScroll;
     }
     if (activeGuideSelector) {
       const targetEl = card.querySelector(activeGuideSelector);
@@ -1895,6 +1915,8 @@ export function createSenateUI(store, { onClose, showToast, onGuideQuest, onSele
     openRaidResult,
     setGuideSelector,
     openAiCity,
+    openIsland,
+    openColonySpot,
     openMarket,
     openSocial,
     openReports,

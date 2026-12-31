@@ -1,5 +1,5 @@
 import * as THREE from "three";
-import { WONDER_DEFS } from "../game/data/wonders.js";
+import { WONDER_DEFS, WONDER_CONFIG } from "../game/data/wonders.js";
 import { REEF_DEFS } from "../game/world.js";
 
 const MAT = {
@@ -805,6 +805,19 @@ export function createWorldMapScene() {
         beacon.position.y = 0.95;
         g.add(dock, beacon);
         addCityMarker(world, "colonySpot", spot.id, spot.x, spot.z, g, spot.name, "Colony Site", "#3bc2d6");
+      }
+    }
+
+    if (state.wonders?.unlocked) {
+      for (const def of WONDER_DEFS) {
+        const site = state.wonders.sites?.[def.id];
+        const isl = world.islands.find((i) => i.id === def.islandId);
+        if (!site || !isl) continue;
+        const model = createWonderModel(def.id, site.stage);
+        model.name = "wonder:" + def.id;
+        const owner = site.ownerAllianceName || "Unclaimed";
+        addCityMarker(world, "wonder", def.id, isl.x + 2.4, isl.z - 2.2, model,
+          def.name, "Stage " + site.stage + "/" + WONDER_CONFIG.maxStage + " · " + owner, "#f7cf52");
       }
     }
   }

@@ -27,22 +27,81 @@ export function createInitialWondersState(now = Date.now()) {
   };
 }
 
-export function checkWonderUnlock(state, now = Date.now()) {
-  if (!state.wonders) state.wonders = createInitialWondersState(now);
-  if (state.wonders.unlocked) return true;
+export function getWonderUnlockProgress(state, now = Date.now()) {
+  const start = state.wonders?.worldStartedAt ?? state.createdAt ?? now;
+  const rankings = computeRankings(state, state.world?.rankings || null);
+  const top = rankings.alliances[0];
+  return {
+    remainingMs: Math.max(0, start + WONDER_CONFIG.unlockAfterMs - now),
+    topAllianceName: top?.name || null,
+    topAlliancePoints: top?.points || 0,
+    requiredPoints: WONDER_CONFIG.unlockAlliancePoints,
+  };
+}
 
-  const elapsed = now - (state.wonders.worldStartedAt || now);
-  if (elapsed >= WONDER_CONFIG.unlockAfterMs) {
-    state.wonders.unlocked = true;
-    state.wonders.unlockedAt = now;
-    return true;
+function clearWonderProgress(wonders, now) {
+  wonders.sites = createInitialWondersState(wonders.worldStartedAt ?? now).sites;
+  wonders.winner = null;
+  wonders.hallOfFame = [];
+}
+
+export function migrateWonders(state, now = Date.now(), oldVersion = 13) {
+  if (!state.wonders || typeof state.wonders !== "object") {
+    state.wonders = createInitialWondersState(typeof state.createdAt === "number" ? state.createdAt : now);
+  }
+  const w = state.wonders;
+  if (typeof w.worldStartedAt !== "number") w.worldStartedAt = state.createdAt ?? now;
+  const base = createInitialWondersState(w.worldStartedAt);
+  w.sites = { ...base.sites, ...(w.sites || {}) };
+  w.hallOfFame = Array.isArray(w.hallOfFame) ? w.hallOfFame : [];
+  w.winner = w.winner || null;
+
+  if (oldVersion < 14 && w.unlocked && !w.debug) {
+    const timeOK = typeof w.unlockedAt === "number" && w.unlockedAt >= w.worldStartedAt + WONDER_CONFIG.unlockAfterMs;
+    const pointsOK = getWonderUnlockProgress(state, now).topAlliancePoints >= WONDER_CONFIG.unlockAlliancePoints;
+    if (!timeOK && !pointsOK) {
+      w.unlocked = false;
+      w.unlockedAt = null;
+    }
   }
 
-  const rankings = computeRankings(state, state.world?.rankings || null);
-  const topAllyPts = rankings.alliances[0]?.points || 0;
-  if (topAllyPts >= WONDER_CONFIG.unlockAlliancePoints) {
-    state.wonders.unlocked = true;
-    state.wonders.unlockedAt = now;
+  if (!w.unlocked) {
+    clearWonderProgress(w, now);
+    w.unlocked = false;
+    w.unlockedAt = null;
+    w.lastAiWonderTickAt = now;
+  } else {
+    for (const [id, site] of Object.entries(w.sites)) {
+      const ai = String(site.ownerAllianceId || "").startsWith("ai_");
+      const premature =
+        (typeof site.firstProgressAt === "number" && site.firstProgressAt < w.unlockedAt) ||
+        (typeof site.completedAt === "number" && site.completedAt < w.unlockedAt);
+      if (oldVersion < 14 && ai && (premature || w.unlockedAt == null)) w.sites[id] = base.sites[id];
+    }
+    if (typeof w.lastAiWonderTickAt !== "number" || (typeof w.unlockedAt === "number" && w.lastAiWonderTickAt < w.unlockedAt)) {
+      w.lastAiWonderTickAt = w.unlockedAt ?? now;
+    }
+  }
+  return w;
+}
+
+export function checkWonderUnlock(state, now = Date.now()) {
+  if (!state.wonders) state.wonders = createInitialWondersState(state.createdAt ?? now);
+  const w = state.wonders;
+  if (w.unlocked) return true;
+
+  let unlockAt = null;
+  if (now - w.worldStartedAt >= WONDER_CONFIG.unlockAfterMs) {
+    unlockAt = w.worldStartedAt + WONDER_CONFIG.unlockAfterMs;
+  } else {
+    const rankings = computeRankings(state, state.world?.rankings || null);
+    if ((rankings.alliances[0]?.points || 0) >= WONDER_CONFIG.unlockAlliancePoints) unlockAt = now;
+  }
+  if (unlockAt !== null) {
+    clearWonderProgress(w, now);
+    w.unlocked = true;
+    w.unlockedAt = unlockAt;
+    w.lastAiWonderTickAt = unlockAt;
     return true;
   }
   return false;
@@ -59,8 +118,7 @@ export function playerOwnsCityOnIsland(state, islandId) {
   return Object.values(state.cities || {}).some((c) => c.islandId === islandId);
 }
 
-export function canDonateToWonder(state, wonderId, now = Date.now()) {
-  checkWonderUnlock(state, now);
+export function canDonateToWonder(state, wonderId, now = Date.now(), alliedIslands = []) {
   if (!state.wonders?.unlocked) return { ok: false, error: "Age of Wonders has not unlocked yet" };
   if (state.wonders.winner) return { ok: false, error: `World already won by ${state.wonders.winner.allianceName}` };
   const def = WONDER_BY_ID[wonderId];
@@ -71,18 +129,23 @@ export function canDonateToWonder(state, wonderId, now = Date.now()) {
 
   const ally = getPlayerAllianceInfo(state);
   if (!ally) return { ok: false, error: "Join or found an Alliance first to build Wonders" };
-  if (!playerOwnsCityOnIsland(state, def.islandId)) {
-    return { ok: false, error: `Your alliance must own a city on ${def.islandId.replace("isl_", "")} island` };
+  if (!playerOwnsCityOnIsland(state, def.islandId) && !alliedIslands.includes(def.islandId)) {
+    const islandName = state.world?.islands?.find((i) => i.id === def.islandId)?.name || def.islandId.replace("isl_", "");
+    return { ok: false, error: `Your alliance must own a city on ${islandName}` };
   }
-  if (site.ownerAllianceId && site.ownerAllianceId !== ally.id && site.stage > 0) {
+  if (site.ownerAllianceId && site.ownerAllianceId !== ally.id) {
     return { ok: false, error: `Controlled by ${site.ownerAllianceName}` };
   }
   return { ok: true, ally, site, def };
 }
 
-export function donateToWonder(state, activeCity, { wonderId, wood = 0, stone = 0, silver = 0 }, now = Date.now()) {
-  const check = canDonateToWonder(state, wonderId, now);
+export function donateToWonder(state, activeCity, { wonderId, wood = 0, stone = 0, silver = 0 }, now = Date.now(), alliedIslands = []) {
+  checkWonderUnlock(state, now);
+  const check = canDonateToWonder(state, wonderId, now, alliedIslands);
   if (!check.ok) return check;
+  for (const amount of [wood, stone, silver]) {
+    if (typeof amount !== "number" || !Number.isFinite(amount) || amount < 0) return { ok: false, error: "Invalid donation amount" };
+  }
   const { ally, site } = check;
 
   const cost = getWonderStageCost(site.stage + 1);
@@ -151,7 +214,19 @@ export function tickWonders(state, now = Date.now(), { skipAi = false } = {}) {
   const events = [];
   if (!state.wonders) state.wonders = createInitialWondersState(now);
   checkWonderUnlock(state, now);
-  if (!state.wonders.unlocked || state.wonders.winner) return events;
+  if (!state.wonders.unlocked) {
+    const w = state.wonders;
+    const fresh = createInitialWondersState(w.worldStartedAt);
+    for (const [id, site] of Object.entries(w.sites || {})) {
+      if (site.stage || site.ownerAllianceId || site.ownerAllianceName || site.buildEndsAt ||
+          Object.values(site.donated || {}).some((n) => n)) {
+        w.sites[id] = fresh.sites[id];
+      }
+    }
+    w.lastAiWonderTickAt = now;
+    return events;
+  }
+  if (state.wonders.winner) return events;
 
   // 1. Complete any finished timestamped wonder stage builds
   for (const site of Object.values(state.wonders.sites)) {
@@ -171,10 +246,26 @@ export function tickWonders(state, now = Date.now(), { skipAi = false } = {}) {
       { id: "ai_aegean", name: "Aegean Traders", pref: ["gardens", "colossus"] },
       { id: "ai_spartan", name: "Spartan Phalanx", pref: ["artemis", "mausoleum"] },
     ];
-    let lastAi = state.wonders.lastAiWonderTickAt || now;
-    const steps = Math.min(6, Math.floor((now - lastAi) / WONDER_CONFIG.aiTickIntervalMs));
+    let lastAi = Math.max(state.wonders.lastAiWonderTickAt || now, state.wonders.unlockedAt || 0);
+    const available = Math.max(0, Math.floor((now - lastAi) / WONDER_CONFIG.aiTickIntervalMs));
+    const steps = Math.min(WONDER_CONFIG.aiMaxCatchupSteps, available);
+    if (available > steps) lastAi += (available - steps) * WONDER_CONFIG.aiTickIntervalMs;
     for (let i = 0; i < steps; i++) {
       lastAi += WONDER_CONFIG.aiTickIntervalMs;
+      for (const pending of Object.values(state.wonders.sites)) {
+        if (pending.buildEndsAt && lastAi >= pending.buildEndsAt) {
+          const endedAt = pending.buildEndsAt;
+          pending.stage = Math.min(WONDER_CONFIG.maxStage, pending.stage + 1);
+          pending.buildEndsAt = null;
+          pending.donated = { wood: 0, stone: 0, silver: 0 };
+          if (pending.stage >= WONDER_CONFIG.maxStage) pending.completedAt = endedAt;
+          events.push({ kind: "stageComplete", wonderId: pending.id, stage: pending.stage, allianceName: pending.ownerAllianceName });
+        }
+      }
+      if (checkWonderVictory(state.wonders, lastAi)) {
+        lastAi = now;
+        break;
+      }
       const pick = aiAlliances[Math.floor(nextRandom(state) * aiAlliances.length)];
       const targetId = pick.pref[Math.floor(nextRandom(state) * pick.pref.length)];
       const site = state.wonders.sites[targetId];
@@ -199,6 +290,7 @@ export function tickWonders(state, now = Date.now(), { skipAi = false } = {}) {
 }
 
 export function getWonderStandings(state) {
+  if (!state.wonders?.unlocked) return [];
   const sites = Object.values(state.wonders?.sites || {});
   const selfAllyId = state.social?.playerAllianceId || null;
   const map = new Map();

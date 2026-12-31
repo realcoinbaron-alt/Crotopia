@@ -178,17 +178,9 @@ try {
   writeFileSync(`${SHOTS}/rankings.png`, Buffer.from(rShot.data, "base64"));
 
   // Switch through tabs & tap a row to jump to World Map
-  // Unlock wonders in-memory & capture wonders.png!
+  // Advance the actual simulation past unlock and capture wonders.png.
   await cdp.send("Runtime.evaluate", {
-    expression: `(() => {
-      const st = window.__CROTOPIA__.store.getState();
-      st.wonders.unlocked = true;
-      st.wonders.sites.lighthouse.stage = 3;
-      st.wonders.sites.lighthouse.ownerAllianceName = "Cronos Phalanx";
-      st.wonders.sites.pyramid.stage = 2;
-      st.wonders.sites.pyramid.ownerAllianceName = "Delian League";
-      window.__CROTOPIA__.openRankings("wonders");
-    })()`,
+    expression: "(() => { const real=Date.now.bind(Date); const offset=7*24*3600000+86400000; Date.now=()=>real()+offset; const c=window.__CROTOPIA__; c.store.tick(Date.now()); c.openRankings('wonders'); })()",
   });
   await sleep(300);
   const wShot = await cdp.send("Page.captureScreenshot", { format: "png" });

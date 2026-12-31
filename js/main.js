@@ -1,5 +1,6 @@
 import * as THREE from "three";
 import { createGameStore } from "./game/state.js";
+import { createWonderDebugState, isWonderDebugRequested, DEBUG_WONDERS_STORAGE_KEY } from "./game/debug-wonders.js";
 import { BUILDING_DEFS, RESEARCH_DEFS, UNIT_DEFS } from "./game/production.js";
 import { createIslandScene } from "./render/island.js";
 import { createBuildingsManager } from "./render/buildings.js";
@@ -18,7 +19,15 @@ function boot() {
   const canvas = document.getElementById("game-canvas");
 
   // 1. Pure game state store (persisted to localStorage)
-  const store = createGameStore();
+  const bootParams = new URLSearchParams(window.location.search);
+  const hasRemoteServer = !!(bootParams.get("server") || localStorage.getItem("crotopia_server_url"));
+  const debugWonders = isWonderDebugRequested(window.location.search) && !hasRemoteServer;
+  const debugStorage = {
+    getItem: (key) => localStorage.getItem(key === "crotopia_state" ? DEBUG_WONDERS_STORAGE_KEY : DEBUG_WONDERS_STORAGE_KEY + "_" + key),
+    setItem: (key, value) => localStorage.setItem(key === "crotopia_state" ? DEBUG_WONDERS_STORAGE_KEY : DEBUG_WONDERS_STORAGE_KEY + "_" + key, value),
+    removeItem: (key) => localStorage.removeItem(key === "crotopia_state" ? DEBUG_WONDERS_STORAGE_KEY : DEBUG_WONDERS_STORAGE_KEY + "_" + key),
+  };
+  const store = debugWonders ? createGameStore(createWonderDebugState(Date.now()), debugStorage) : createGameStore();
   const audio = createAudioEngine();
 
   // 2. Three.js renderer (mobile-friendly capped pixel ratio, soft shadows)
@@ -381,7 +390,11 @@ function boot() {
     openQuestList: () => senateUI.openQuestList(),
     openRankings: (tab) => senateUI.openRankings(tab),
     openWonders: (id) => senateUI.openWonders(id),
-    openVillage: (id) => senateUI.openVillage(id),
+    worldMapScene: worldMap.scene,
+    openVillage: (id, sub) => senateUI.openVillage(id, sub),
+    openIsland: (id) => senateUI.openIsland(id),
+    openColonySpot: (id) => senateUI.openColonySpot(id),
+    openRaidResult: (report) => senateUI.openRaidResult(report),
     openAiCity: (id) => senateUI.openAiCity(id),
     openReports: () => senateUI.openReports(),
     openSocial: () => senateUI.openSocial("alliance"),
@@ -406,7 +419,9 @@ function boot() {
   document.getElementById("game-root").appendChild(audioBtn);
 
   // First-time tutorial (skipped automatically on returning visits or ?notut=1)
-  if (!new URLSearchParams(window.location.search).has("notut")) {
+  if (debugWonders) {
+    senateUI.openRankings("wonders");
+  } else if (!new URLSearchParams(window.location.search).has("notut")) {
     maybeShowTutorial();
   }
 
@@ -420,7 +435,14 @@ function boot() {
     const elapsed = clock.elapsedTime;
 
     // Pause heavy 3D WebGL rendering while the mobile soft keyboard is open!
-    if (isKeyboardOpen) return;
+    if (isKeyboardOpen) {
+      const now = Date.now();
+      if (now - lastUiRefresh >= 250) {
+        store.tick(now);
+        lastUiRefresh = now;
+      }
+      return;
+    }
 
     cameraCtrl.update(dt);
     island.update(elapsed);

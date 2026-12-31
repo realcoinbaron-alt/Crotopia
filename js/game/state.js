@@ -1,4 +1,4 @@
-import { createInitialWondersState, donateToWonder, tickWonders } from "./wonders.js";
+import { createInitialWondersState, donateToWonder, tickWonders, migrateWonders, checkWonderUnlock } from "./wonders.js";
 /**
  * Pure, serializable, versioned game state and action/command dispatcher.
  * Zero Three.js or DOM dependencies — runs unchanged in Node & browser.
@@ -30,7 +30,7 @@ import { QUEST_DEFS, evaluateQuests } from "./quests.js";
 
 export const STORAGE_KEY = "crotopia_state";
 export const LEGACY_STORAGE_KEY = "grepolis_polis_state_v1";
-export const STATE_VERSION = 13;
+export const STATE_VERSION = 14;
 export const MAX_BUILD_QUEUE = 2;
 export const MAX_RECRUIT_QUEUE = 4;
 
@@ -123,6 +123,7 @@ export function migrate(raw, now = Date.now()) {
   }
 
   let data = raw;
+  const oldVersion = Number(raw.version) || 1;
 
   // v1 -> v2: wrap flat city fields into state.cities.city_1 + add units & recruitQueue + rngSeed
   if (!data.version || data.version < 2) {
@@ -232,6 +233,7 @@ export function migrate(raw, now = Date.now()) {
   if (!Array.isArray(data.reports)) data.reports = [];
   if (!data.stats || typeof data.stats !== "object") data.stats = { demandedCount: 0, raidedCount: 0, reportsRead: 0, spellsCast: 0, aiAttacksSent: 0 };
   if (!data.social || !data.social.alliances) data.social = createInitialSocial(now);
+  migrateWonders(data, now, oldVersion);
   data.version = STATE_VERSION;
   return data;
 }
@@ -252,7 +254,7 @@ export function loadState(storage = typeof localStorage !== "undefined" ? localS
     }
     if (!rawStr) return createInitialState(now);
     const state = migrate(JSON.parse(rawStr), now);
-    if (migratedFromLegacy) {
+    if (migratedFromLegacy || JSON.parse(rawStr).version !== STATE_VERSION) {
       storage.setItem(STORAGE_KEY, JSON.stringify(state));
     }
     return state;
@@ -274,7 +276,7 @@ export function saveState(state, storage = typeof localStorage !== "undefined" ?
  * Pure timestamp-based simulation step for all cities.
  * Handles offline catch-up for resource production, building queues, and recruitment queues.
  */
-export function tickState(state, now = Date.now()) {
+export function tickState(state, now = Date.now(), options = {}) {
   const rawDt = (now - state.lastTickAt) / 1000;
   if (rawDt <= 0) {
     return { completedBuilds: [], trainedUnits: [], completedResearch: [], newReports: [], questUnlocked: false };
@@ -533,7 +535,7 @@ export function tickState(state, now = Date.now()) {
 
   tickAiCities(state, now);
 
-  const wonderEvents = tickWonders(state, now);
+  const wonderEvents = options.skipWonders ? [] : tickWonders(state, now, options);
   const questUnlocked = evaluateQuests(state);
   return { completedBuilds, trainedUnits, completedResearch, newReports, wonderEvents, questUnlocked };
 }
@@ -1252,6 +1254,7 @@ export function applyAction(state, action, now = Date.now()) {
   }
 
   if (action.type === "donateWonder") {
+    checkWonderUnlock(state, now);
     return donateToWonder(state, city, action, now);
   }
 
@@ -1305,7 +1308,7 @@ export function applyAction(state, action, now = Date.now()) {
 /**
  * Reactive store wrapper around the pure state & applyAction / tickState functions.
  */
-export function createGameStore(initialState = loadState()) {
+export function createGameStore(initialState = loadState(), storage = undefined) {
   const state = initialState;
   const listeners = new Set();
   let lastSavedAt = 0;
@@ -1316,7 +1319,7 @@ export function createGameStore(initialState = loadState()) {
 
   function persist(force = false, now = Date.now()) {
     if (force || now - lastSavedAt >= 3000) {
-      saveState(state);
+      saveState(state, storage);
       lastSavedAt = now;
     }
   }

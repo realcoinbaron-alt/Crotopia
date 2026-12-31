@@ -5,10 +5,11 @@
 
 export const WONDER_CONFIG = {
   unlockAfterMs: 7 * 24 * 60 * 60 * 1000, // 7 days from world start
-  unlockAlliancePoints: 12000,             // OR once any alliance reaches 1,800 pts
+  unlockAlliancePoints: 12000,             // OR once any alliance reaches 12,000 pts
   wondersToWin: 4,                        // First alliance to complete 4 of 7 wins
   maxStage: 5,                            // 5 construction stages per Wonder
-  aiTickIntervalMs: 45 * 1000,            // Deterministic AI wonder pace
+  aiTickIntervalMs: 30 * 60 * 1000,       // Deterministic AI wonder pace (30 min)
+  aiMaxCatchupSteps: 2000,
 };
 
 export const WONDER_DEFS = [

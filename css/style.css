@@ -941,3 +941,75 @@ html, body {
   color: #f7cf52;
   white-space: nowrap;
 }
+
+/* Consistent word wrapping and accessible, non-breaking tabs */
+.popup-body {
+  word-break: normal;
+  overflow-wrap: normal;
+  hyphens: manual;
+}
+.tab-bar {
+  max-width: 100%;
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
+  touch-action: pan-x;
+  scrollbar-width: thin;
+}
+.tab-btn {
+  flex: 1 0 auto;
+  min-width: 44px;
+  min-height: 44px;
+  padding: 6px 8px;
+  white-space: nowrap;
+  word-break: normal;
+  overflow-wrap: normal;
+}
+.tab-bar.rank-tabs {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  overflow: visible;
+  gap: 6px;
+}
+.rank-tabs .tab-btn {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  padding: 6px 4px;
+  font-size: 12px;
+}
+.unit-card-top > div:first-child,
+.popup-title-wrap > div,
+.popup-title-wrap {
+  min-width: 0;
+}
+.unit-actions { flex-shrink: 0; }
+.wonder-cost, .wonder-costs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+}
+.wonder-costs > span { white-space: nowrap; }
+.wonder-actions {
+  display: flex;
+  gap: 6px;
+  justify-content: flex-end;
+}
+.wonder-actions .wonder-donate { flex: 1; }
+.wonder-progress {
+  width: 100%;
+  height: 10px;
+  accent-color: #b8892e;
+}
+
+.rank-name {
+  white-space: normal;
+  overflow: visible;
+  text-overflow: clip;
+  word-break: normal;
+  overflow-wrap: normal;
+}
+.rank-sub, .rank-main { overflow-wrap: normal; word-break: normal; }
+
+.rank-pts { color: #805600; }
+.popup-card .rank-pos { color: #604b2b; }

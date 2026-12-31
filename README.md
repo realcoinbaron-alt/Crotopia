@@ -51,3 +51,16 @@ python3 -m http.server 8000
 3. Set **Root Directory** to `.` (repo root, so `server/index.js` can import `../js/game/state.js`).
 4. Set **Build Command** to `true` (no build dependencies required) and **Start Command** to `node server/index.js`.
 5. Once deployed, open your GitHub Pages client with `?server=wss://<your-render-service>.onrender.com&name=YourName`.
+
+## Wonders of the World
+Open **🏆 Rankings → Wonders**. The Age of Wonders unlocks after 7 days or when any alliance reaches 12,000 points. Alliances donate resources to wonders on islands where they own a city; the first alliance to complete four wonders wins. These settings are in `js/game/data/wonders.js`.
+
+To try the endgame locally, open the game with `?debug=wonders`. This starts a separate test world and leaves your normal save unchanged. The shortcut is disabled by default and is not available in multiplayer.
+
+## Tests
+```bash
+node --test tests/game.test.mjs tests/multiplayer.test.mjs tests/wonders.test.mjs
+node tests/e2e-mobile.mjs
+node tests/e2e-kbd-rankings.mjs
+node tests/e2e-wonders.mjs
+```

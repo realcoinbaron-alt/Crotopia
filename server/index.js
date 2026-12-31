@@ -1,5 +1,5 @@
 import { buildServerRankings } from "../js/game/rankings.js";
-import { createInitialWondersState, donateToWonder, tickWonders } from "../js/game/wonders.js";
+import { createInitialWondersState, donateToWonder, migrateWonders } from "../js/game/wonders.js";
 /**
  * Authoritative Shared-World Crotopia Multiplayer Server.
  * Imports the EXACT SAME pure js/game/* modules as the browser client.
@@ -11,7 +11,7 @@ import http from "node:http";
 import fs from "node:fs";
 import path from "node:path";
 import { attachWebSocket } from "./ws-lite.js";
-import { applyAction, createInitialState, getActiveCity, tickState } from "../js/game/state.js";
+import { applyAction, createInitialState, getActiveCity, migrate, tickState } from "../js/game/state.js";
 import { computeTravelSec, getLandUnitCount, getTransportCapacity, resolveBattle } from "../js/game/combat.js";
 import { UNIT_DEFS } from "../js/game/data/units.js";
 import { getStorageCap } from "../js/game/production.js";
@@ -62,7 +62,73 @@ function saveDb() {
   }
 }
 
+
+function ensureSharedWonders(now = Date.now()) {
+  if (!db.wonders) {
+    const starts = Object.values(db.players || {})
+      .map((p) => p.wonders?.worldStartedAt ?? p.createdAt)
+      .filter((n) => typeof n === "number");
+    db.wonders = createInitialWondersState(starts.length ? Math.min(...starts) : now);
+  }
+  for (const st of Object.values(db.players || {})) st.wonders = db.wonders;
+  return db.wonders;
+}
+
+function migrateServerWorld() {
+  const now = Date.now();
+  db.alliances = db.alliances || {};
+  db.chat = db.chat || [];
+  const migrated = [];
+  for (const [name, st] of Object.entries(db.players || {})) {
+    st.social = st.social || { alliances: {}, allianceChat: [], messages: [] };
+    st.social.alliances = db.alliances;
+    db.players[name] = migrate(st, now);
+    migrated.push(db.players[name]);
+  }
+  if (db.wonders) {
+    const carrier = migrated[0] ? { ...migrated[0], wonders: db.wonders } : null;
+    const c = carrier || { createdAt: db.wonders.worldStartedAt, cities: {}, wonders: db.wonders, world: {} };
+    db.wonders = migrateWonders(c, now, db.wondersVersion || 13);
+  } else if (migrated.length) {
+    const progress = (w) => (w?.unlocked ? 1000 : 0) + Object.values(w?.sites || {}).reduce(
+      (n, s) => n + (s.stage || 0) + Object.values(s.donated || {}).reduce((a, b) => a + b, 0) / 10000, 0);
+    const best = migrated.map((p) => p.wonders).sort((a, b) => progress(b) - progress(a))[0];
+    db.wonders = best;
+    db.wonders.worldStartedAt = Math.min(...migrated.map((p) => p.wonders.worldStartedAt));
+  }
+  if (db.wonders?.debug) db.wonders = createInitialWondersState(now);
+  db.wondersVersion = 14;
+  ensureSharedWonders(now);
+}
+
+function syncAllRankings() {
+  ensureSharedWonders();
+  const rankings = buildServerRankings(db);
+  for (const st of Object.values(db.players || {})) {
+    st.world.rankings = rankings;
+  st.world.alliedWonderIslands = getAlliedWonderIslands(st);
+    st.social.alliances = db.alliances;
+  }
+}
+
+function tickPlayer(st, now) {
+  syncAllRankings();
+  return tickState(st, now);
+}
+
+function getAlliedWonderIslands(st) {
+  const id = st.social?.playerAllianceId;
+  if (!id) return [];
+  const islands = new Set();
+  for (const other of Object.values(db.players || {})) {
+    if (other.social?.playerAllianceId !== id) continue;
+    for (const c of Object.values(other.cities || {})) islands.add(c.islandId);
+  }
+  return [...islands];
+}
+
 loadDb();
+migrateServerWorld();
 
 const socketsByPlayer = new Map(); // playerName -> Set<client>
 const allClients = new Set();
@@ -103,6 +169,7 @@ function syncSharedIntoPlayerState(pName) {
   const st = db.players[pName];
   if (!st) return;
   const pubCities = buildPublicPlayerCities();
+  ensureSharedWonders();
   const rankings = buildServerRankings(db);
   // Exclude player's own cities from rival playerCities map
   const rivals = {};
@@ -110,6 +177,7 @@ function syncSharedIntoPlayerState(pName) {
     if (info.owner !== pName) rivals[cid] = info;
   }
   st.world.playerCities = rivals;
+  st.world.rankings = rankings;
   st.social.alliances = db.alliances;
   st.social.allianceChat = db.chat.slice(-30);
 }
@@ -144,6 +212,7 @@ function getOrCreatePlayer(rawName, now = Date.now()) {
     st.cities[cid] = primary;
     st.activeCityId = cid;
     db.players[name] = st;
+    ensureSharedWonders(now);
     saveDb();
   }
   return db.players[name];
@@ -258,7 +327,10 @@ function tickPvpMovements(now) {
 function handlePlayerAction(pName, action, now) {
   const st = db.players[pName];
   if (!st || !action || !action.type) return { ok: false, error: "Invalid action" };
-  tickState(st, now);
+  if (/debug/i.test(String(action.type)) || action.type === "wonders") {
+    return { ok: false, error: "Debug shortcuts are disabled on the multiplayer server" };
+  }
+  tickPlayer(st, now);
   const city = getActiveCity(st);
 
   // Intercept PvP actions targeting another real player's city
@@ -267,10 +339,11 @@ function handlePlayerAction(pName, action, now) {
     const st = db.players[pName];
     st.wonders = db.wonders;
     const city = getActiveCity(st);
-    const res = donateToWonder(st, city, action, now);
+    const res = donateToWonder(st, city, action, now, getAlliedWonderIslands(st));
     if (res.ok) {
       db.wonders = st.wonders;
       saveDb();
+      broadcastAllSnapshots();
     }
     return res;
   }
@@ -386,6 +459,7 @@ function handlePlayerAction(pName, action, now) {
 
   // Standard pure single-city / AI / village action
   const result = applyAction(st, action, now);
+  ensureSharedWonders(now);
   if (result.ok) saveDb();
   return result;
 }
@@ -412,9 +486,10 @@ attachWebSocket(server, (client) => {
 
     if (msg.type === "login") {
       boundName = getOrCreatePlayer(msg.name, now).playerName;
+      ensureSharedWonders(now);
       if (!socketsByPlayer.has(boundName)) socketsByPlayer.set(boundName, new Set());
       socketsByPlayer.get(boundName).add(client);
-      tickState(db.players[boundName], now);
+      tickPlayer(db.players[boundName], now);
       tickPvpMovements(now);
       broadcastAllSnapshots();
       return;
@@ -431,7 +506,8 @@ attachWebSocket(server, (client) => {
     if (msg.type === "tickNow") {
       // Used by tests to verify deterministic timestamp resolution without waiting minutes
       const targetNow = Number(msg.now) || now;
-      for (const st of Object.values(db.players)) tickState(st, targetNow);
+      for (const st of Object.values(db.players)) tickPlayer(st, targetNow);
+      if (db.wonders?.winner) saveDb();
       if (tickPvpMovements(targetNow)) saveDb();
       broadcastAllSnapshots();
     }
@@ -450,8 +526,8 @@ setInterval(() => {
   let dirty = tickPvpMovements(now);
   for (const [pName, st] of Object.entries(db.players)) {
     if (!socketsByPlayer.get(pName)?.size) continue;
-    const res = tickState(st, now);
-    if (res.completedBuilds.length || res.trainedUnits.length || res.completedResearch.length || res.newReports.length) {
+    const res = tickPlayer(st, now);
+    if (res.completedBuilds.length || res.trainedUnits.length || res.completedResearch.length || res.newReports.length || res.wonderEvents?.length) {
       dirty = true;
       sendSnapshot(pName);
     }

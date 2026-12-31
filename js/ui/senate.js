@@ -721,7 +721,8 @@ export function createSenateUI(store, { onClose, showToast } = {}) {
   }
 
   function renderAiCityView(state, aiId) {
-    const ai = state.world?.aiCities?.[aiId];
+    const ai = state.world?.aiCities?.[aiId] || state.world?.playerCities?.[aiId];
+    const isHuman = Boolean(state.world?.playerCities?.[aiId]);
     if (!ai) return;
     const city = getActiveCity(state);
     const sameIsland = city.islandId === ai.islandId;
@@ -739,12 +740,12 @@ export function createSenateUI(store, { onClose, showToast } = {}) {
       <div class="popup-body">
         <div class="stat-grid">
           <div class="stat-box"><div class="stat-label">Route</div><div class="stat-value">${sameIsland ? "Land (Same Island)" : "Sea (Requires Transports)"}</div></div>
-          <div class="stat-box"><div class="stat-label">Est. Garrison</div><div class="stat-value">${Object.values(ai.units).reduce((a, b) => a + b, 0)} units</div></div>
+          <div class="stat-box"><div class="stat-label">Status</div><div class="stat-value">${isHuman ? "Live Player Polis" : `${Object.values(ai.units || {}).reduce((a, b) => a + b, 0)} garrison`}</div></div>
         </div>
         <div id="ai-city-actions" class="popup-actions">
           <button class="btn-primary" data-attack-all="${ai.id}">⚔️ Attack</button>
           <button class="btn-secondary" data-support-target="${ai.id}">🛡️ Support</button>
-          <button class="btn-secondary" data-conquer-ai="${ai.id}">👑 Conquer</button>
+          ${isHuman ? `<button class="btn-secondary" data-pvp-trade="${ai.id}">⚖️ Send 50 Wood</button>` : `<button class="btn-secondary" data-conquer-ai="${ai.id}">👑 Conquer</button>`}
         </div>
       </div>
     `;
@@ -1168,6 +1169,13 @@ export function createSenateUI(store, { onClose, showToast } = {}) {
       const r = store.dispatch({ type: "conquerCity", targetId, units });
       showToast?.(r.ok ? `👑 Conquest fleet sailing! Arrives in ${r.travelSec}s.` : r.error);
       if (r.ok) openReports();
+      return;
+    }
+    const pTr = e.target.closest("[data-pvp-trade]");
+    if (pTr) {
+      const r = store.dispatch({ type: "pvpTrade", targetId: pTr.getAttribute("data-pvp-trade"), resource: "wood", amount: 50 });
+      showToast?.(r.ok ? "⚖️ Sent 50 Wood!" : r.error);
+      render(store.getState());
       return;
     }
     const supBtn = e.target.closest("[data-support-target]");

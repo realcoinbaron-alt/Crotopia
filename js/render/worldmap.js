@@ -7,6 +7,7 @@ const MAT = {
   peak: new THREE.MeshStandardMaterial({ color: 0x8e867a, roughness: 0.94, flatShading: true }),
   player: new THREE.MeshStandardMaterial({ color: 0xe6b843, roughness: 0.4, metalness: 0.45 }),
   ai: new THREE.MeshStandardMaterial({ color: 0xc2382c, roughness: 0.5 }),
+  rivalPlayer: new THREE.MeshStandardMaterial({ color: 0x9b4dca, roughness: 0.45, metalness: 0.35 }),
   village: new THREE.MeshStandardMaterial({ color: 0x3ba55c, roughness: 0.6 }),
   spot: new THREE.MeshStandardMaterial({ color: 0x52c4d9, roughness: 0.5 }),
   foam: new THREE.MeshBasicMaterial({ color: 0xdff4ff, transparent: true, opacity: 0.55 }),
@@ -93,7 +94,7 @@ export function createWorldMapScene() {
     const sig =
       Object.keys(state.cities).join(",") +
       "|" +
-      Object.keys(world.aiCities).join(",") +
+      Object.keys(world.aiCities).join(",") + "|" + Object.keys(world.playerCities || {}).join(",") +
       "|" +
       world.colonySpots.map((s) => s.claimedBy || "").join(",");
     if (sig === lastMarkerSig) return;
@@ -105,6 +106,11 @@ export function createWorldMapScene() {
     // Player cities (gold)
     for (const city of Object.values(state.cities)) {
       addMarker("playerCity", city.id, city.x ?? -1.5, city.z ?? 1.2, MAT.player, 1.25);
+    }
+
+    // Real rival player cities on multiplayer server (royal purple)
+    for (const rp of Object.values(world.playerCities || {})) {
+      addMarker("rivalPlayer", rp.id, rp.x, rp.z, MAT.rivalPlayer, 1.2);
     }
 
     // AI rival cities (crimson)

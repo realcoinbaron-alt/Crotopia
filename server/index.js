@@ -1,29 +1,22 @@
 /**
- * Authoritative Crotopia Multiplayer Server.
+ * Authoritative Shared-World Crotopia Multiplayer Server.
  * Imports the EXACT SAME pure js/game/* modules as the browser client.
+ * - Shared world with real player cities visible on the Aegean map
+ * - PvP Attack, PvP Support, PvP Trade, Shared Alliances, Chat, and Private Messages
+ * - Timestamp-driven movement resolution & JSON file persistence
  */
 import http from "node:http";
+import fs from "node:fs";
+import path from "node:path";
 import { attachWebSocket } from "./ws-lite.js";
-import { applyAction, createInitialState, tickState } from "../js/game/state.js";
+import { applyAction, createInitialState, getActiveCity, tickState } from "../js/game/state.js";
+import { computeTravelSec, getLandUnitCount, getTransportCapacity, resolveBattle } from "../js/game/combat.js";
+import { UNIT_DEFS } from "../js/game/data/units.js";
+import { getStorageCap } from "../js/game/production.js";
+import { ISLAND_DEFS } from "../js/game/world.js";
 
 const PORT = Number(process.env.PORT || 8080);
-
-// Authoritative state per guest player name + shared chat/alliance log
-const players = new Map(); // name -> { state, clients: Set<client> }
-const allClients = new Set();
-const globalChat = []; // [{ from, text, at }]
-
-function getOrCreatePlayer(rawName) {
-  const name = String(rawName || "Archon").trim().slice(0, 24) || "Archon";
-  let entry = players.get(name);
-  if (!entry) {
-    const state = createInitialState(Date.now(), Math.abs(hashStr(name)) || 133742);
-    state.playerName = name;
-    entry = { name, state, clients: new Set() };
-    players.set(name, entry);
-  }
-  return entry;
-}
+const WORLD_FILE = process.env.CROTOPIA_WORLD_FILE || path.resolve(process.cwd(), "server/world-data.json");
 
 function hashStr(str) {
   let h = 2166136261;
@@ -34,111 +27,425 @@ function hashStr(str) {
   return h >>> 0;
 }
 
-function broadcastOnline() {
-  const online = Array.from(players.entries())
-    .filter(([, p]) => p.clients.size > 0)
-    .map(([name]) => name);
-  const msg = JSON.stringify({ type: "presence", online, chat: globalChat.slice(-25) });
-  for (const c of allClients) c.send(msg);
+// Persistent shared world container
+let db = {
+  players: {},       // playerName -> full pure game state
+  pvpMovements: [],  // [{ id, kind: 'pvpAttack'|'pvpSupport', fromPlayer, fromCityId, fromName, toPlayer, toCityId, toName, isSea, units, departedAt, arrivesAt, returning, returnsAt, loot }]
+  pvpSupport: [],    // [{ id, fromPlayer, fromCityId, toPlayer, toCityId, units, stationedAt }]
+  alliances: {
+    al_delian: { id: "al_delian", name: "Delian League", tag: "DEL", members: ["Pericles (AI)"], points: 1400 },
+    al_spartan: { id: "al_spartan", name: "Spartan Hegemony", tag: "SPA", members: ["Leonidas (AI)"], points: 1010 },
+    al_aegean: { id: "al_aegean", name: "Aegean Merchants", tag: "AEG", members: ["Periander (AI)"], points: 1620 },
+  },
+  chat: [],
+};
+
+function loadDb() {
+  try {
+    if (fs.existsSync(WORLD_FILE)) {
+      const parsed = JSON.parse(fs.readFileSync(WORLD_FILE, "utf8"));
+      if (parsed && parsed.players) db = parsed;
+    }
+  } catch (err) {
+    console.error("Failed to load world file, starting fresh:", err.message);
+  }
+}
+
+function saveDb() {
+  try {
+    fs.mkdirSync(path.dirname(WORLD_FILE), { recursive: true });
+    fs.writeFileSync(WORLD_FILE, JSON.stringify(db, null, 2));
+  } catch (err) {
+    console.error("Failed to persist world file:", err.message);
+  }
+}
+
+loadDb();
+
+const socketsByPlayer = new Map(); // playerName -> Set<client>
+const allClients = new Set();
+
+function getPlayerCoords(index) {
+  // Place each new player on a distinct spot on Delos / nearby islands so PvP is immediate & scenic
+  const isl = ISLAND_DEFS[index % 4];
+  const angle = (index * 2.1) % (Math.PI * 2);
+  const r = 2.6 + (index % 3) * 0.9;
+  return {
+    islandId: isl.id,
+    x: Math.round((isl.x + Math.cos(angle) * r) * 10) / 10,
+    z: Math.round((isl.z + Math.sin(angle) * r) * 10) / 10,
+  };
+}
+
+function buildPublicPlayerCities() {
+  const out = {};
+  for (const [pName, st] of Object.entries(db.players)) {
+    for (const city of Object.values(st.cities || {})) {
+      out[city.id] = {
+        id: city.id,
+        owner: pName,
+        name: city.name,
+        islandId: city.islandId,
+        x: city.x,
+        z: city.z,
+        wallLevel: city.buildings?.wall?.level ?? 0,
+        allianceId: st.social?.playerAllianceId || null,
+        points: Object.values(city.buildings || {}).reduce((s, b) => s + (b.level || 0) * 60, 0),
+      };
+    }
+  }
+  return out;
+}
+
+function syncSharedIntoPlayerState(pName) {
+  const st = db.players[pName];
+  if (!st) return;
+  const pubCities = buildPublicPlayerCities();
+  // Exclude player's own cities from rival playerCities map
+  const rivals = {};
+  for (const [cid, info] of Object.entries(pubCities)) {
+    if (info.owner !== pName) rivals[cid] = info;
+  }
+  st.world.playerCities = rivals;
+  st.social.alliances = db.alliances;
+  st.social.allianceChat = db.chat.slice(-30);
+}
+
+function sendSnapshot(pName, extra = {}) {
+  const set = socketsByPlayer.get(pName);
+  if (!set || set.size === 0) return;
+  syncSharedIntoPlayerState(pName);
+  const msg = JSON.stringify({ type: "snapshot", playerName: pName, state: db.players[pName], ...extra });
+  for (const c of set) c.send(msg);
+}
+
+function broadcastAllSnapshots() {
+  for (const pName of socketsByPlayer.keys()) sendSnapshot(pName);
+}
+
+function getOrCreatePlayer(rawName, now = Date.now()) {
+  const name = String(rawName || "Archon").trim().slice(0, 24) || "Archon";
+  if (!db.players[name]) {
+    const idx = Object.keys(db.players).length;
+    const coords = getPlayerCoords(idx);
+    const st = createInitialState(now, hashStr(name) || 133742);
+    st.playerName = name;
+    const cid = `p_${name.toLowerCase().replace(/[^a-z0-9]/g, "")}_1`;
+    const primary = st.cities.city_1;
+    delete st.cities.city_1;
+    primary.id = cid;
+    primary.name = `${name}'s Polis`;
+    primary.islandId = coords.islandId;
+    primary.x = coords.x;
+    primary.z = coords.z;
+    st.cities[cid] = primary;
+    st.activeCityId = cid;
+    db.players[name] = st;
+    saveDb();
+  }
+  return db.players[name];
+}
+
+function findPlayerCityById(cityId) {
+  for (const [pName, st] of Object.entries(db.players)) {
+    if (st.cities?.[cityId]) return { playerName: pName, state: st, city: st.cities[cityId] };
+  }
+  return null;
+}
+
+/**
+ * Resolves authoritative timestamped PvP movements (attacks, returns, support).
+ */
+function tickPvpMovements(now) {
+  let changed = false;
+  const remaining = [];
+  for (const mv of db.pvpMovements) {
+    if (!mv.returning && mv.arrivesAt <= now) {
+      changed = true;
+      const attEntry = findPlayerCityById(mv.fromCityId);
+      const defEntry = findPlayerCityById(mv.toCityId);
+      if (mv.kind === "pvpSupport" && defEntry) {
+        db.pvpSupport.push({
+          id: `psup_${now}_${Math.floor(Math.random() * 999)}`,
+          fromPlayer: mv.fromPlayer,
+          fromCityId: mv.fromCityId,
+          toPlayer: mv.toPlayer,
+          toCityId: mv.toCityId,
+          units: { ...mv.units },
+          stationedAt: now,
+        });
+        const rep = {
+          id: `rep_psup_${now}`,
+          at: now,
+          read: false,
+          attackerName: mv.fromName,
+          defenderName: mv.toName,
+          attackerWon: true,
+          navalBlocked: false,
+          luckPct: 0,
+          wallDamaged: 0,
+          loot: { wood: 0, stone: 0, silver: 0 },
+          note: `PvP Support from ${mv.fromPlayer} arrived in ${mv.toName}.`,
+        };
+        if (attEntry) attEntry.state.reports.unshift(rep);
+        defEntry.state.reports.unshift({ ...rep });
+      } else if (mv.kind === "pvpAttack" && attEntry && defEntry) {
+        // Combine defender city garrison with any stationed PvP support
+        const supEntries = db.pvpSupport.filter((s) => s.toCityId === defEntry.city.id);
+        const combinedDefUnits = { ...defEntry.city.units };
+        for (const s of supEntries) {
+          for (const [u, c] of Object.entries(s.units || {})) {
+            combinedDefUnits[u] = (combinedDefUnits[u] || 0) + c;
+          }
+        }
+        const defenderProxy = {
+          ...defEntry.city,
+          units: combinedDefUnits,
+        };
+        const rep = resolveBattle(attEntry.state, {
+          attackerName: `${mv.fromName} (${mv.fromPlayer})`,
+          attackerCity: attEntry.city,
+          attackerUnits: mv.units,
+          defender: defenderProxy,
+          defenderName: `${mv.toName} (${mv.toPlayer})`,
+          isSea: mv.isSea,
+          now,
+        });
+        // Apply surviving defender units back to defender city (and clear lost support)
+        defEntry.city.units = defenderProxy.units;
+        defEntry.city.resources = defenderProxy.resources;
+        if (rep.attackerWon) {
+          db.pvpSupport = db.pvpSupport.filter((s) => s.toCityId !== defEntry.city.id);
+        }
+        attEntry.state.reports.unshift(rep);
+        defEntry.state.reports.unshift({ ...rep });
+
+        const hasSurvivors = Object.values(rep.survivors || {}).some((c) => c > 0);
+        if (hasSurvivors) {
+          const travelMs = Math.max(2000, mv.arrivesAt - mv.departedAt);
+          mv.returning = true;
+          mv.units = rep.survivors;
+          mv.loot = rep.loot;
+          mv.returnsAt = now + travelMs;
+          remaining.push(mv);
+        }
+      }
+    } else if (mv.returning && mv.returnsAt <= now) {
+      changed = true;
+      const attEntry = findPlayerCityById(mv.fromCityId);
+      if (attEntry) {
+        for (const [u, c] of Object.entries(mv.units || {})) {
+          if (c > 0) attEntry.city.units[u] = (attEntry.city.units[u] || 0) + c;
+        }
+        if (mv.loot) {
+          const cap = getStorageCap(attEntry.city);
+          attEntry.city.resources.wood = Math.min(cap, attEntry.city.resources.wood + (mv.loot.wood || 0));
+          attEntry.city.resources.stone = Math.min(cap, attEntry.city.resources.stone + (mv.loot.stone || 0));
+          attEntry.city.resources.silver = Math.min(cap, attEntry.city.resources.silver + (mv.loot.silver || 0));
+        }
+      }
+    } else {
+      remaining.push(mv);
+    }
+  }
+  db.pvpMovements = remaining;
+  return changed;
+}
+
+function handlePlayerAction(pName, action, now) {
+  const st = db.players[pName];
+  if (!st || !action || !action.type) return { ok: false, error: "Invalid action" };
+  tickState(st, now);
+  const city = getActiveCity(st);
+
+  // Intercept PvP actions targeting another real player's city
+  if (action.type === "sendAttack" || action.type === "sendSupport") {
+    const pvpTarget = findPlayerCityById(action.targetId);
+    if (pvpTarget && pvpTarget.playerName !== pName) {
+      const sent = {};
+      let total = 0;
+      for (const [u, rawC] of Object.entries(action.units || {})) {
+        const c = Math.floor(Number(rawC) || 0);
+        if (c <= 0) continue;
+        if ((city.units[u] || 0) < c) return { ok: false, error: `Not enough ${UNIT_DEFS[u]?.name || u}` };
+        sent[u] = c;
+        total += c;
+      }
+      if (total <= 0) return { ok: false, error: "Select at least 1 unit" };
+      const isSea = city.islandId !== pvpTarget.city.islandId;
+      if (isSea && getLandUnitCount(sent) > getTransportCapacity(sent)) {
+        return { ok: false, error: "Not enough Transport Boats for sea crossing" };
+      }
+      for (const [u, c] of Object.entries(sent)) city.units[u] -= c;
+      const travelSec = Math.min(action.fastTestSec || 999, computeTravelSec(city, pvpTarget.city, sent));
+      const mv = {
+        id: `pmv_${now}_${Math.floor(Math.random() * 999)}`,
+        kind: action.type === "sendSupport" ? "pvpSupport" : "pvpAttack",
+        fromPlayer: pName,
+        fromCityId: city.id,
+        fromName: city.name,
+        toPlayer: pvpTarget.playerName,
+        toCityId: pvpTarget.city.id,
+        toName: pvpTarget.city.name,
+        isSea,
+        units: sent,
+        departedAt: now,
+        arrivesAt: now + travelSec * 1000,
+        returning: false,
+      };
+      db.pvpMovements.push(mv);
+      saveDb();
+      broadcastAllSnapshots();
+      return { ok: true, movement: mv, travelSec };
+    }
+  }
+
+  // PvP Resource Trade between two real players
+  if (action.type === "pvpTrade") {
+    const target = findPlayerCityById(action.targetId);
+    if (!target || target.playerName === pName) return { ok: false, error: "Unknown player city" };
+    const { resource } = action;
+    const amount = Math.floor(Number(action.amount) || 0);
+    if (!["wood", "stone", "silver"].includes(resource) || amount <= 0 || city.resources[resource] < amount) {
+      return { ok: false, error: "Invalid trade" };
+    }
+    city.resources[resource] -= amount;
+    const cap = getStorageCap(target.city);
+    target.city.resources[resource] = Math.min(cap, target.city.resources[resource] + amount);
+    target.state.social.messages.unshift({
+      id: `msg_tr_${now}`,
+      from: pName,
+      to: target.playerName,
+      text: `Sent ${amount} ${resource} to ${target.city.name}!`,
+      at: now,
+    });
+    saveDb();
+    broadcastAllSnapshots();
+    return { ok: true, amount, resource };
+  }
+
+  // Shared Alliances & Private Messages across real players
+  if (action.type === "createAlliance") {
+    const res = applyAction(st, action, now);
+    if (res.ok) {
+      db.alliances[res.alliance.id] = res.alliance;
+      db.chat.push({ from: "Herald", text: `${pName} founded [${res.alliance.tag}] ${res.alliance.name}!`, at: now });
+      saveDb();
+      broadcastAllSnapshots();
+    }
+    return res;
+  }
+  if (action.type === "joinAlliance") {
+    const al = db.alliances[action.allianceId];
+    if (!al) return { ok: false, error: "Unknown alliance" };
+    if (!al.members.includes(pName)) al.members.push(pName);
+    st.social.playerAllianceId = al.id;
+    db.chat.push({ from: "Herald", text: `${pName} joined [${al.tag}] ${al.name}!`, at: now });
+    saveDb();
+    broadcastAllSnapshots();
+    return { ok: true, alliance: al };
+  }
+  if (action.type === "sendAllianceChat") {
+    const text = String(action.text || "").trim().slice(0, 180);
+    if (!text) return { ok: false, error: "Empty message" };
+    db.chat.push({ from: pName, text, at: now });
+    if (db.chat.length > 50) db.chat.shift();
+    saveDb();
+    broadcastAllSnapshots();
+    return { ok: true };
+  }
+  if (action.type === "sendMessage") {
+    const to = String(action.to || "").trim();
+    const text = String(action.text || "").trim().slice(0, 220);
+    if (!to || !text) return { ok: false, error: "Recipient & text required" };
+    const msgObj = { id: `pm_${now}`, from: pName, to, text, at: now };
+    st.social.messages.unshift(msgObj);
+    if (db.players[to]) {
+      db.players[to].social.messages.unshift({ ...msgObj });
+      sendSnapshot(to);
+    }
+    saveDb();
+    return { ok: true };
+  }
+
+  // Standard pure single-city / AI / village action
+  const result = applyAction(st, action, now);
+  if (result.ok) saveDb();
+  return result;
 }
 
 const server = http.createServer((req, res) => {
   res.setHeader("Access-Control-Allow-Origin", "*");
   if (req.url === "/health") {
     res.writeHead(200, { "Content-Type": "application/json" });
-    res.end(JSON.stringify({ ok: true, players: players.size, connections: allClients.size }));
+    res.end(JSON.stringify({ ok: true, players: Object.keys(db.players).length, pvpMovements: db.pvpMovements.length }));
     return;
   }
   res.writeHead(200, { "Content-Type": "text/plain" });
-  res.end("Crotopia Authoritative Multiplayer Server running. Connect via WebSocket.");
+  res.end("Crotopia Shared-World Authoritative Multiplayer Server");
 });
 
 attachWebSocket(server, (client) => {
   allClients.add(client);
-  let boundPlayer = null;
+  let boundName = null;
 
   client.on("message", (raw) => {
     let msg;
-    try {
-      msg = JSON.parse(raw);
-    } catch {
-      client.send({ type: "error", error: "Invalid JSON" });
-      return;
-    }
-
+    try { msg = JSON.parse(raw); } catch { client.send({ type: "error", error: "Invalid JSON" }); return; }
     const now = Date.now();
 
     if (msg.type === "login") {
-      if (boundPlayer) boundPlayer.clients.delete(client);
-      boundPlayer = getOrCreatePlayer(msg.name);
-      boundPlayer.clients.add(client);
-      tickState(boundPlayer.state, now);
-      client.send({
-        type: "snapshot",
-        playerName: boundPlayer.name,
-        state: boundPlayer.state,
-        chat: globalChat.slice(-25),
-      });
-      broadcastOnline();
+      boundName = getOrCreatePlayer(msg.name, now).playerName;
+      if (!socketsByPlayer.has(boundName)) socketsByPlayer.set(boundName, new Set());
+      socketsByPlayer.get(boundName).add(client);
+      tickState(db.players[boundName], now);
+      tickPvpMovements(now);
+      broadcastAllSnapshots();
       return;
     }
-
-    if (!boundPlayer) {
-      client.send({ type: "error", error: "Must login first" });
-      return;
-    }
+    if (!boundName) { client.send({ type: "error", error: "Must login first" }); return; }
 
     if (msg.type === "action") {
-      const result = applyAction(boundPlayer.state, msg.action, now);
-      const payload = JSON.stringify({
-        type: "actionResult",
-        requestId: msg.requestId,
-        result,
-        state: boundPlayer.state,
-      });
-      for (const c of boundPlayer.clients) c.send(payload);
+      const result = handlePlayerAction(boundName, msg.action, now);
+      syncSharedIntoPlayerState(boundName);
+      client.send({ type: "actionResult", requestId: msg.requestId, result, state: db.players[boundName] });
       return;
     }
 
-    if (msg.type === "chat") {
-      const text = String(msg.text || "").trim().slice(0, 200);
-      if (!text) return;
-      const item = { from: boundPlayer.name, text, at: now };
-      globalChat.push(item);
-      if (globalChat.length > 60) globalChat.shift();
-      const packet = JSON.stringify({ type: "chat", message: item });
-      for (const c of allClients) c.send(packet);
-      return;
+    if (msg.type === "tickNow") {
+      // Used by tests to verify deterministic timestamp resolution without waiting minutes
+      const targetNow = Number(msg.now) || now;
+      for (const st of Object.values(db.players)) tickState(st, targetNow);
+      if (tickPvpMovements(targetNow)) saveDb();
+      broadcastAllSnapshots();
     }
   });
 
   client.on("close", () => {
     allClients.delete(client);
-    if (boundPlayer) {
-      boundPlayer.clients.delete(client);
-      broadcastOnline();
+    if (boundName && socketsByPlayer.has(boundName)) {
+      socketsByPlayer.get(boundName).delete(client);
     }
   });
 });
 
-// Authoritative tick loop every 2s for active players
 setInterval(() => {
   const now = Date.now();
-  for (const entry of players.values()) {
-    if (entry.clients.size === 0) continue;
-    const res = tickState(entry.state, now);
-    if (
-      res.completedBuilds.length > 0 ||
-      res.trainedUnits.length > 0 ||
-      res.completedResearch.length > 0 ||
-      res.newReports.length > 0
-    ) {
-      const snap = JSON.stringify({ type: "snapshot", playerName: entry.name, state: entry.state });
-      for (const c of entry.clients) c.send(snap);
+  let dirty = tickPvpMovements(now);
+  for (const [pName, st] of Object.entries(db.players)) {
+    if (!socketsByPlayer.get(pName)?.size) continue;
+    const res = tickState(st, now);
+    if (res.completedBuilds.length || res.trainedUnits.length || res.completedResearch.length || res.newReports.length) {
+      dirty = true;
+      sendSnapshot(pName);
     }
   }
-}, 2000);
+  if (dirty) {
+    saveDb();
+    broadcastAllSnapshots();
+  }
+}, 1500);
 
 server.listen(PORT, () => {
-  console.log(`Crotopia multiplayer server listening on http://localhost:${PORT}`);
+  console.log(`Crotopia shared-world server listening on http://localhost:${PORT}`);
 });

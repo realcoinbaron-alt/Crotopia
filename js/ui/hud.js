@@ -20,7 +20,7 @@ function formatTimeLeft(ms) {
 /**
  * Manages the top resource HUD, active quest widget, build/recruit queue pill, army button, and toasts.
  */
-export function createHud(store, { onOpenSenate, onOpenBarracks, onOpenHarbor, onToggleMap } = {}) {
+export function createHud(store, { onOpenSenate, onOpenBarracks, onOpenHarbor, onToggleMap, onOpenSocial, onOpenReports } = {}) {
   const elWood = document.getElementById("res-wood");
   const elStone = document.getElementById("res-stone");
   const elSilver = document.getElementById("res-silver");
@@ -138,6 +138,30 @@ export function createHud(store, { onOpenSenate, onOpenBarracks, onOpenHarbor, o
     const mode = onToggleMap?.();
     elMapFab.textContent = mode === "map" ? "🏝️ City" : "🗺️ World";
   });
+
+  let elSocialFab = document.getElementById("social-fab");
+  if (!elSocialFab) {
+    elSocialFab = document.createElement("button");
+    elSocialFab.id = "social-fab";
+    elSocialFab.className = "map-fab";
+    elSocialFab.style.left = "max(118px, calc(env(safe-area-inset-left) + 108px))";
+    elSocialFab.textContent = "🤝";
+    elSocialFab.setAttribute("aria-label", "Alliance & Diplomacy");
+    document.getElementById("game-root").appendChild(elSocialFab);
+  }
+  elSocialFab.addEventListener("click", () => onOpenSocial?.());
+
+  let elRepFab = document.getElementById("reports-fab");
+  if (!elRepFab) {
+    elRepFab = document.createElement("button");
+    elRepFab.id = "reports-fab";
+    elRepFab.className = "map-fab";
+    elRepFab.style.left = "max(170px, calc(env(safe-area-inset-left) + 160px))";
+    elRepFab.textContent = "📜";
+    elRepFab.setAttribute("aria-label", "Battle Reports");
+    document.getElementById("game-root").appendChild(elRepFab);
+  }
+  elRepFab.addEventListener("click", () => onOpenReports?.());
 
   elArmyFab.addEventListener("click", () => {
     onOpenBarracks?.();

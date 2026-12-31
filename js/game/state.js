@@ -29,7 +29,7 @@ import { QUEST_DEFS, evaluateQuests } from "./quests.js";
 
 export const STORAGE_KEY = "crotopia_state";
 export const LEGACY_STORAGE_KEY = "grepolis_polis_state_v1";
-export const STATE_VERSION = 8;
+export const STATE_VERSION = 9;
 export const MAX_BUILD_QUEUE = 2;
 export const MAX_RECRUIT_QUEUE = 4;
 
@@ -67,6 +67,24 @@ export function createCityState(id = "city_1", name = "Crotopia", coords = { isl
   };
 }
 
+
+export function createInitialSocial(now = Date.now()) {
+  return {
+    playerAllianceId: null,
+    alliances: {
+      al_delian: { id: "al_delian", name: "Delian League", tag: "DEL", members: ["Pericles (AI)", "Pittacus (AI)"], points: 1400 },
+      al_spartan: { id: "al_spartan", name: "Spartan Hegemony", tag: "SPA", members: ["Leonidas (AI)", "Epaminondas (AI)"], points: 1010 },
+      al_aegean: { id: "al_aegean", name: "Aegean Merchants", tag: "AEG", members: ["Periander (AI)", "Diagoras (AI)"], points: 1620 },
+    },
+    allianceChat: [
+      { from: "Herald", text: "Welcome to the Aegean! Join an alliance or found your own.", at: now },
+    ],
+    messages: [
+      { id: "msg_welcome", from: "Oracle of Delos", to: "Archon", text: "May the Olympians favor Crotopia. Build a Marketplace to trade across the islands!", at: now },
+    ],
+  };
+}
+
 export function createInitialState(now = Date.now(), seed = 133742) {
   const quests = {};
   for (const q of QUEST_DEFS) {
@@ -88,6 +106,7 @@ export function createInitialState(now = Date.now(), seed = 133742) {
     world: createInitialWorld(now),
     movements: [],
     reports: [],
+    social: createInitialSocial(now),
   };
 }
 
@@ -182,6 +201,7 @@ export function migrate(raw, now = Date.now()) {
   }
   if (!Array.isArray(data.movements)) data.movements = [];
   if (!Array.isArray(data.reports)) data.reports = [];
+  if (!data.social || !data.social.alliances) data.social = createInitialSocial(now);
   data.version = STATE_VERSION;
   return data;
 }
@@ -832,6 +852,81 @@ export function applyAction(state, action, now = Date.now()) {
   if (action.type === "markReportsRead") {
     for (const r of state.reports || []) r.read = true;
     return { ok: true };
+  }
+
+  if (action.type === "createAlliance") {
+    const name = String(action.name || "").trim().slice(0, 28);
+    const tag = String(action.tag || "").trim().toUpperCase().slice(0, 4) || "CRO";
+    if (name.length < 2) return { ok: false, error: "Alliance name too short" };
+    const id = `al_${now}`;
+    state.social.alliances[id] = { id, name, tag, members: [state.playerName || "Archon"], points: 500 };
+    state.social.playerAllianceId = id;
+    state.social.allianceChat.push({ from: "Herald", text: `${state.playerName || "Archon"} founded [${tag}] ${name}!`, at: now });
+    return { ok: true, alliance: state.social.alliances[id] };
+  }
+
+  if (action.type === "joinAlliance") {
+    const al = state.social.alliances[action.allianceId];
+    if (!al) return { ok: false, error: "Unknown alliance" };
+    const pName = state.playerName || "Archon";
+    // Remove from previous alliance
+    if (state.social.playerAllianceId && state.social.alliances[state.social.playerAllianceId]) {
+      const prev = state.social.alliances[state.social.playerAllianceId];
+      prev.members = prev.members.filter((m) => m !== pName);
+    }
+    if (!al.members.includes(pName)) al.members.push(pName);
+    state.social.playerAllianceId = al.id;
+    state.social.allianceChat.push({ from: al.members[0] || "Herald", text: `Welcome to [${al.tag}] ${al.name}, ${pName}!`, at: now });
+    return { ok: true, alliance: al };
+  }
+
+  if (action.type === "leaveAlliance") {
+    const pName = state.playerName || "Archon";
+    if (state.social.playerAllianceId && state.social.alliances[state.social.playerAllianceId]) {
+      const prev = state.social.alliances[state.social.playerAllianceId];
+      prev.members = prev.members.filter((m) => m !== pName);
+    }
+    state.social.playerAllianceId = null;
+    return { ok: true };
+  }
+
+  if (action.type === "sendAllianceChat") {
+    const text = String(action.text || "").trim().slice(0, 180);
+    if (!text) return { ok: false, error: "Empty message" };
+    state.social.allianceChat.push({ from: state.playerName || "Archon", text, at: now });
+    if (state.social.allianceChat.length > 40) state.social.allianceChat.shift();
+    return { ok: true };
+  }
+
+  if (action.type === "sendMessage") {
+    const to = String(action.to || "").trim().slice(0, 32);
+    const text = String(action.text || "").trim().slice(0, 220);
+    if (!to || !text) return { ok: false, error: "Recipient and message required" };
+    state.social.messages.unshift({ id: `msg_${now}_${randomInt(state, 10, 99)}`, from: state.playerName || "Archon", to, text, at: now });
+    if (state.social.messages.length > 30) state.social.messages.length = 30;
+    return { ok: true };
+  }
+
+  if (action.type === "marketTrade") {
+    const mktLvl = city.buildings.marketplace?.level ?? 0;
+    if (mktLvl < 1) return { ok: false, error: "Build a Marketplace first" };
+    const maxCap = mktLvl * 500;
+    const { give, receive } = action;
+    const amount = Math.floor(Number(action.amount) || 0);
+    const valid = ["wood", "stone", "silver"];
+    if (!valid.includes(give) || !valid.includes(receive) || give === receive) {
+      return { ok: false, error: "Choose two different resources" };
+    }
+    if (amount <= 0 || amount > maxCap) {
+      return { ok: false, error: `Amount must be 1..${maxCap}` };
+    }
+    if (city.resources[give] < amount) {
+      return { ok: false, error: `Not enough ${give}` };
+    }
+    const cap = getStorageCap(city);
+    city.resources[give] -= amount;
+    city.resources[receive] = Math.min(cap, city.resources[receive] + amount);
+    return { ok: true, give, receive, amount };
   }
 
   if (action.type === "claimQuest") {

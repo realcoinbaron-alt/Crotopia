@@ -75,6 +75,10 @@ export function createSenateUI(store, { onClose, showToast } = {}) {
       openTemple("worship");
       return;
     }
+    if (buildingId === "marketplace") {
+      openMarket("trade");
+      return;
+    }
     activeMode = { kind: "building", buildingId };
     backdrop.classList.remove("hidden");
     render(store.getState());
@@ -112,6 +116,18 @@ export function createSenateUI(store, { onClose, showToast } = {}) {
 
   function openAiCity(aiId) {
     activeMode = { kind: "aiCity", aiId };
+    backdrop.classList.remove("hidden");
+    render(store.getState());
+  }
+
+  function openMarket(tab = "trade") {
+    activeMode = { kind: "market", tab };
+    backdrop.classList.remove("hidden");
+    render(store.getState());
+  }
+
+  function openSocial(tab = "alliance") {
+    activeMode = { kind: "social", tab };
     backdrop.classList.remove("hidden");
     render(store.getState());
   }
@@ -785,6 +801,125 @@ export function createSenateUI(store, { onClose, showToast } = {}) {
     `;
   }
 
+  function renderMarketView(city, tab, now) {
+    const lvl = city.buildings.marketplace?.level ?? 0;
+    const cap = lvl * 500;
+    card.innerHTML = `
+      <div class="popup-header">
+        <div class="popup-title-wrap">
+          <span class="popup-icon">⚖️</span>
+          <div>
+            <h2 class="popup-title">Marketplace Agora</h2>
+            <div class="popup-subtitle">Level ${lvl} · Trade Capacity ${cap}</div>
+          </div>
+        </div>
+        <button class="btn-close" data-close="true" aria-label="Close">✕</button>
+      </div>
+      <div class="popup-body">
+        <div class="tab-bar">
+          <button class="tab-btn ${tab === "trade" ? "active" : ""}" data-market-tab="trade">⚖️ Trade Goods</button>
+          <button class="tab-btn ${tab === "upgrade" ? "active" : ""}" data-market-tab="upgrade">🔨 Upgrade</button>
+        </div>
+        ${
+          tab === "upgrade"
+            ? renderBuildingBody(city, "marketplace", now)
+            : lvl < 1
+            ? `<p class="building-desc">Construct the Marketplace (Upgrade tab) to exchange resources with Aegean merchants.</p>`
+            : `
+              <p class="building-desc">Exchange surplus resources 1:1 with neighboring Aegean merchants (up to ${cap} per trade).</p>
+              <div class="senate-list">
+                <div class="unit-card"><div class="unit-card-top"><span>🪵 150 Wood → 🪨 150 Stone</span><button class="btn-train" data-mtrade="wood:stone:150">Trade</button></div></div>
+                <div class="unit-card"><div class="unit-card-top"><span>🪨 150 Stone → 🪙 150 Silver</span><button class="btn-train" data-mtrade="stone:silver:150">Trade</button></div></div>
+                <div class="unit-card"><div class="unit-card-top"><span>🪙 150 Silver → 🪵 150 Wood</span><button class="btn-train" data-mtrade="silver:wood:150">Trade</button></div></div>
+              </div>
+            `
+        }
+      </div>
+    `;
+  }
+
+  function renderSocialView(state, tab) {
+    const soc = state.social;
+    const myAl = soc.playerAllianceId ? soc.alliances[soc.playerAllianceId] : null;
+    const alList = Object.values(soc.alliances)
+      .map(
+        (al) => `
+        <div class="unit-card">
+          <div class="unit-card-top">
+            <div>
+              <div class="senate-row-name">[${al.tag}] ${al.name}</div>
+              <div class="senate-row-effect">${al.members.length} members · ${al.points} pts</div>
+            </div>
+            ${
+              soc.playerAllianceId === al.id
+                ? `<button class="btn-cancel" data-leave-al="true">Leave</button>`
+                : `<button class="btn-train" data-join-al="${al.id}">Join</button>`
+            }
+          </div>
+        </div>
+      `
+      )
+      .join("");
+
+    const chatHtml = soc.allianceChat
+      .slice(-10)
+      .map((m) => `<div class="senate-row-effect"><strong>${m.from}:</strong> ${m.text}</div>`)
+      .join("");
+
+    const msgHtml = soc.messages
+      .slice(0, 10)
+      .map(
+        (m) => `<div class="unit-card"><div class="senate-row-name">${m.from} → ${m.to}</div><div class="senate-row-effect">${m.text}</div></div>`
+      )
+      .join("");
+
+    card.innerHTML = `
+      <div class="popup-header">
+        <div class="popup-title-wrap">
+          <span class="popup-icon">🤝</span>
+          <div>
+            <h2 class="popup-title">Alliance &amp; Diplomacy</h2>
+            <div class="popup-subtitle">${myAl ? `[${myAl.tag}] ${myAl.name}` : "No Alliance"}</div>
+          </div>
+        </div>
+        <button class="btn-close" data-close="true" aria-label="Close">✕</button>
+      </div>
+      <div class="popup-body">
+        <div class="tab-bar">
+          <button class="tab-btn ${tab === "alliance" ? "active" : ""}" data-social-tab="alliance">🤝 Alliances</button>
+          <button class="tab-btn ${tab === "chat" ? "active" : ""}" data-social-tab="chat">💬 Chat</button>
+          <button class="tab-btn ${tab === "mail" ? "active" : ""}" data-social-tab="mail">✉️ Mail</button>
+        </div>
+        ${
+          tab === "alliance"
+            ? `
+              <div class="popup-actions">
+                <input id="al-name-input" type="text" placeholder="New alliance name..." style="flex:1;padding:8px 10px;border-radius:8px;border:1px solid #c89d4c" />
+                <button class="btn-train" data-create-al="true">Found</button>
+              </div>
+              <div class="senate-list">${alList}</div>
+            `
+            : tab === "chat"
+            ? `
+              <div class="queue-section" style="max-height:220px;overflow-y:auto">${chatHtml}</div>
+              <div class="popup-actions">
+                <input id="chat-input" type="text" placeholder="Message alliance..." style="flex:1;padding:8px 10px;border-radius:8px;border:1px solid #c89d4c" />
+                <button class="btn-train" data-send-chat="true">Send</button>
+              </div>
+            `
+            : `
+              <div class="popup-actions">
+                <input id="pm-to-input" type="text" placeholder="To (e.g. Pericles)" style="width:38%;padding:8px;border-radius:8px;border:1px solid #c89d4c" />
+                <input id="pm-text-input" type="text" placeholder="Message..." style="flex:1;padding:8px;border-radius:8px;border:1px solid #c89d4c" />
+                <button class="btn-train" data-send-pm="true">Send</button>
+              </div>
+              <div class="senate-list">${msgHtml}</div>
+            `
+        }
+      </div>
+    `;
+  }
+
   function renderSenateView(city, now) {
     const senateLvl = city.buildings.senate?.level ?? 1;
     const pop = getPopulationStats(city);
@@ -867,6 +1002,10 @@ export function createSenateUI(store, { onClose, showToast } = {}) {
       renderAiCityView(state, activeMode.aiId);
     } else if (activeMode.kind === "reports") {
       renderReportsView(state, now);
+    } else if (activeMode.kind === "market") {
+      renderMarketView(city, activeMode.tab, now);
+    } else if (activeMode.kind === "social") {
+      renderSocialView(state, activeMode.tab);
     } else {
       renderBuildingView(city, activeMode.buildingId, now);
     }
@@ -888,6 +1027,53 @@ export function createSenateUI(store, { onClose, showToast } = {}) {
     const tabBtn = e.target.closest("[data-barracks-tab]");
     if (tabBtn) {
       openBarracks(tabBtn.getAttribute("data-barracks-tab"));
+      return;
+    }
+    const mTab = e.target.closest("[data-market-tab]");
+    if (mTab) { openMarket(mTab.getAttribute("data-market-tab")); return; }
+    const sTab = e.target.closest("[data-social-tab]");
+    if (sTab) { openSocial(sTab.getAttribute("data-social-tab")); return; }
+    const mt = e.target.closest("[data-mtrade]");
+    if (mt) {
+      const [give, receive, amt] = mt.getAttribute("data-mtrade").split(":");
+      const r = store.dispatch({ type: "marketTrade", give, receive, amount: Number(amt) });
+      showToast?.(r.ok ? `⚖️ Traded ${amt} ${give} → ${receive}!` : r.error);
+      render(store.getState());
+      return;
+    }
+    if (e.target.closest("[data-create-al]")) {
+      const name = document.getElementById("al-name-input")?.value || "";
+      const r = store.dispatch({ type: "createAlliance", name, tag: name.slice(0, 3) });
+      showToast?.(r.ok ? `🤝 Founded ${r.alliance.name}!` : r.error);
+      render(store.getState());
+      return;
+    }
+    const jAl = e.target.closest("[data-join-al]");
+    if (jAl) {
+      const r = store.dispatch({ type: "joinAlliance", allianceId: jAl.getAttribute("data-join-al") });
+      showToast?.(r.ok ? `🤝 Joined ${r.alliance.name}!` : r.error);
+      render(store.getState());
+      return;
+    }
+    if (e.target.closest("[data-leave-al]")) {
+      store.dispatch({ type: "leaveAlliance" });
+      showToast?.("Left alliance");
+      render(store.getState());
+      return;
+    }
+    if (e.target.closest("[data-send-chat]")) {
+      const text = document.getElementById("chat-input")?.value || "";
+      const r = store.dispatch({ type: "sendAllianceChat", text });
+      if (!r.ok) showToast?.(r.error);
+      render(store.getState());
+      return;
+    }
+    if (e.target.closest("[data-send-pm]")) {
+      const to = document.getElementById("pm-to-input")?.value || "";
+      const text = document.getElementById("pm-text-input")?.value || "";
+      const r = store.dispatch({ type: "sendMessage", to, text });
+      showToast?.(r.ok ? `✉️ Sent message to ${to}` : r.error);
+      render(store.getState());
       return;
     }
     if (e.target.closest("[data-open-reports]")) {
@@ -1094,6 +1280,8 @@ export function createSenateUI(store, { onClose, showToast } = {}) {
     openTemple,
     openVillage,
     openAiCity,
+    openMarket,
+    openSocial,
     openReports,
     openSenate,
     close,

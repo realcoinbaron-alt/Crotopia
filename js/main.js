@@ -66,6 +66,8 @@ function boot() {
       worldMap.sync(store.getState());
       return viewMode;
     },
+    onOpenSocial: () => senateUI.openSocial("alliance"),
+    onOpenReports: () => senateUI.openReports(),
   });
 
   const net = createNetClient(store, {
@@ -207,6 +209,8 @@ function boot() {
     openVillage: (id) => senateUI.openVillage(id),
     openAiCity: (id) => senateUI.openAiCity(id),
     openReports: () => senateUI.openReports(),
+    openSocial: () => senateUI.openSocial("alliance"),
+    openMarket: () => senateUI.openMarket("trade"),
     closePopup: () => senateUI.close(),
   };
 

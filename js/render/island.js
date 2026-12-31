@@ -292,17 +292,19 @@ function createSeaMesh() {
 
       void main() {
         vec4 wp = modelMatrix * vec4(position, 1.0);
-        // Three directional wave octaves moving across the Aegean
-        float w1 = sin(dot(wp.xz, vec2(0.24, 0.16)) + uTime * 1.45) * 0.16;
-        float w2 = sin(dot(wp.xz, vec2(-0.15, 0.29)) + uTime * 1.85) * 0.11;
-        float w3 = cos(dot(wp.xz, vec2(0.42, -0.22)) + uTime * 2.4) * 0.05;
-        float wave = w1 + w2 + w3;
+        float distFromCenter = length(wp.xz);
+        // Rolling radial swells moving inward toward the island shore + directional Aegean waves
+        float radialSwell = sin(distFromCenter * 0.38 + uTime * 2.35) * 0.24;
+        float w1 = sin(dot(wp.xz, vec2(0.24, 0.16)) + uTime * 1.95) * 0.22;
+        float w2 = sin(dot(wp.xz, vec2(-0.18, 0.31)) + uTime * 2.45) * 0.14;
+        float w3 = cos(dot(wp.xz, vec2(0.45, -0.26)) + uTime * 3.1) * 0.08;
+        float wave = radialSwell + w1 + w2 + w3;
         wp.y += wave;
         vWaveCrest = wave;
         vWorldPos = wp.xyz;
         gl_Position = projectionMatrix * viewMatrix * wp;
       }
-    `,
+`,
     fragmentShader: `
       uniform float uTime;
       uniform sampler2D uHeightMap;
@@ -324,43 +326,53 @@ function createSeaMesh() {
           terrainH = texture2D(uHeightMap, uv).r * 18.0 - 6.0;
         }
 
-        // Depth below sea surface
-        float depth = max(0.0, -terrainH);
+        // Depth below animated sea surface (creates real washing up & retreating along the beach!)
+        float swash = sin(uTime * 2.2 + atan(vWorldPos.z, vWorldPos.x) * 3.0) * 0.28;
+        float depth = max(0.0, -(terrainH - swash));
 
-        // Color gradient from deep azure -> turquoise shallows
-        vec3 col = mix(uShallowColor, uMidColor, smoothstep(0.15, 2.2, depth));
-        col = mix(col, uDeepColor, smoothstep(2.0, 5.5, depth));
+        // Rich Aegean color gradient
+        vec3 col = mix(uShallowColor, uMidColor, smoothstep(0.12, 2.0, depth));
+        col = mix(col, uDeepColor, smoothstep(1.8, 5.2, depth));
 
-        // Animated directional wave normal approximation for sunlit shimmer
-        float nx = cos(dot(vWorldPos.xz, vec2(0.24, 0.16)) + uTime * 1.45) * 0.14
-                 + cos(dot(vWorldPos.xz, vec2(0.58, -0.35)) + uTime * 2.7) * 0.06;
-        float nz = sin(dot(vWorldPos.xz, vec2(-0.15, 0.29)) + uTime * 1.85) * 0.14;
+        // Visible rolling wave trough/crest shading
+        col += vec3(0.06, 0.16, 0.22) * smoothstep(0.05, 0.42, vWaveCrest);
+        col -= vec3(0.03, 0.06, 0.09) * smoothstep(-0.05, -0.38, vWaveCrest);
+
+        // Sparkling sun glints dancing across wave facets
+        float nx = cos(dot(vWorldPos.xz, vec2(0.24, 0.16)) + uTime * 1.95) * 0.22
+                 + cos(dot(vWorldPos.xz, vec2(0.68, -0.45)) + uTime * 3.6) * 0.12;
+        float nz = sin(dot(vWorldPos.xz, vec2(-0.18, 0.31)) + uTime * 2.45) * 0.22
+                 + sin(dot(vWorldPos.xz, vec2(-0.55, -0.62)) + uTime * 3.2) * 0.1;
         vec3 normal = normalize(vec3(nx, 1.0, nz));
         vec3 viewDir = normalize(cameraPosition - vWorldPos);
         vec3 halfVec = normalize(uSunDir + viewDir);
-        float spec = pow(max(dot(normal, halfVec), 0.0), 48.0);
-        col += vec3(1.0, 0.96, 0.85) * spec * 0.55;
+        float spec = pow(max(dot(normal, halfVec), 0.0), 40.0);
+        float sparkle = pow(max(dot(normal, halfVec), 0.0), 120.0) * (0.6 + 0.4 * sin(vWorldPos.x * 2.1 + uTime * 5.0));
+        col += vec3(1.0, 0.97, 0.88) * (spec * 0.65 + sparkle * 1.1);
 
-        // Subtle wave crest highlight
-        col += vec3(0.08, 0.14, 0.18) * smoothstep(0.08, 0.28, vWaveCrest);
+        // Subtle whitecap flecks on big open-sea wave crests
+        float whitecap = smoothstep(0.36, 0.56, vWaveCrest + sin(vWorldPos.x * 0.7 - uTime * 2.0) * 0.1);
+        col = mix(col, uFoamColor, whitecap * 0.42);
 
-        // Animated shoreline foam lapping near the island beach & cove
-        float shoreBand = 1.0 - smoothstep(0.0, 1.35, depth);
-        float foamWave = sin(depth * 9.5 - uTime * 2.6 + sin(vWorldPos.x * 0.35) * 1.5) * 0.5 + 0.5;
-        float foamLine = smoothstep(0.42, 0.78, shoreBand * 0.85 + foamWave * shoreBand * 0.65);
-        float innerFoam = smoothstep(0.45, 0.05, depth);
-        float foam = clamp(max(foamLine * 0.85, innerFoam * 0.95), 0.0, 1.0);
+        // Prominent double surf foam lines rolling inward, washing up the beach & retreating
+        float shoreZone = 1.0 - smoothstep(0.0, 2.6, depth);
+        float wobble = sin(vWorldPos.x * 0.35 + vWorldPos.z * 0.28 + uTime * 0.9) * 0.9;
+        float surfBand1 = sin(depth * 5.2 + uTime * 2.8 + wobble);
+        float surfBand2 = sin(depth * 8.5 + uTime * 3.4 - wobble * 0.6);
+        float surfLine = smoothstep(0.45, 0.85, surfBand1 * 0.7 + surfBand2 * 0.35) * shoreZone;
+        float beachEdge = smoothstep(0.55, 0.04, depth);
+        float foam = clamp(max(surfLine * 0.92, beachEdge * 0.96), 0.0, 1.0);
         col = mix(col, uFoamColor, foam);
 
-        // Smooth distance fog into the Mediterranean horizon
+        // Distance fog
         float dist = length(cameraPosition - vWorldPos);
-        float fogFactor = 1.0 - exp(-pow(dist * 0.0062, 2.0));
+        float fogFactor = 1.0 - exp(-pow(dist * 0.0058, 2.0));
         col = mix(col, uFogColor, clamp(fogFactor, 0.0, 1.0));
 
-        float alpha = mix(0.84, 0.97, smoothstep(0.0, 1.2, depth));
+        float alpha = mix(0.86, 0.98, smoothstep(0.0, 1.0, depth));
         gl_FragColor = vec4(col, alpha);
       }
-    `,
+`,
   });
 
   const mesh = new THREE.Mesh(geo, mat);
@@ -593,6 +605,100 @@ function createEnvironmentDetails() {
 /**
  * Sets up warm Mediterranean lighting, sky dome, island terrain, animated sea, and environment.
  */
+
+/**
+ * Creates 3D animated coastal rock/pier water splashes and circling flapping seagulls.
+ */
+function createLivingCoastEffects(scene) {
+  const group = new THREE.Group();
+  group.name = "livingCoast";
+  scene.add(group);
+
+  // 1. Animated 3D foam splashes on the Harbor pier & coastal rocks
+  const splashMat = new THREE.MeshBasicMaterial({ color: 0xf6fbff, transparent: true, opacity: 0.75 });
+  const splashGeo = new THREE.DodecahedronGeometry(0.32, 0);
+  const splashes = [];
+
+  const splashSpots = [
+    [1.4, 21.8], [3.6, 22.0], [1.0, 23.6], // Harbor pier pilings
+    [-19.5, 17.5], [-25.5, 6.0], [-23.0, -10.0], [23.5, 12.0],
+    [25.5, -4.0], [18.0, -18.5], [-10.0, 23.5], [14.0, 21.5],
+  ];
+  for (let i = 0; i < splashSpots.length; i++) {
+    const [sx, sz] = splashSpots[i];
+    const cluster = new THREE.Group();
+    cluster.position.set(sx, 0.2, sz);
+    const puffs = [];
+    for (let p = 0; p < 4; p++) {
+      const m = new THREE.Mesh(splashGeo, splashMat.clone());
+      m.userData.ang = (p / 4) * Math.PI * 2 + i;
+      cluster.add(m);
+      puffs.push(m);
+    }
+    group.add(cluster);
+    splashes.push({ cluster, puffs, phase: i * 0.75 });
+  }
+
+  // 2. Circling flapping white seagulls above the island shore & harbor
+  const gullMat = new THREE.MeshBasicMaterial({ color: 0xffffff });
+  const gulls = [];
+  for (let i = 0; i < 7; i++) {
+    const root = new THREE.Group();
+    const wL = new THREE.Mesh(new THREE.BoxGeometry(0.55, 0.05, 0.16), gullMat);
+    wL.position.x = -0.27;
+    const wR = new THREE.Mesh(new THREE.BoxGeometry(0.55, 0.05, 0.16), gullMat);
+    wR.position.x = 0.27;
+    root.add(wL, wR);
+    group.add(root);
+    gulls.push({
+      root,
+      wL,
+      wR,
+      radius: 17 + (i % 3) * 6,
+      height: 11 + (i % 4) * 2.2,
+      speed: 0.32 + (i % 3) * 0.09,
+      phase: i * 1.1,
+    });
+  }
+
+  return {
+    update(elapsedSec) {
+      for (const sp of splashes) {
+        const cyc = (elapsedSec * 1.15 + sp.phase) % 2.4;
+        const active = cyc < 1.1;
+        sp.cluster.visible = active;
+        if (active) {
+          const t = cyc / 1.1; // 0..1 splash burst
+          for (const m of sp.puffs) {
+            const r = 0.25 + t * 1.05;
+            m.position.set(
+              Math.cos(m.userData.ang) * r,
+              Math.sin(t * Math.PI) * 1.15,
+              Math.sin(m.userData.ang) * r
+            );
+            const sc = Math.sin(t * Math.PI) * 1.25;
+            m.scale.setScalar(Math.max(0.01, sc));
+            m.material.opacity = (1 - t) * 0.85;
+          }
+        }
+      }
+
+      for (const g of gulls) {
+        const a = elapsedSec * g.speed + g.phase;
+        g.root.position.set(
+          Math.cos(a) * g.radius,
+          g.height + Math.sin(elapsedSec * 1.3 + g.phase) * 0.7,
+          Math.sin(a) * g.radius
+        );
+        g.root.rotation.y = -a;
+        const flap = Math.sin(elapsedSec * 7.0 + g.phase) * 0.45;
+        g.wL.rotation.z = flap;
+        g.wR.rotation.z = -flap;
+      }
+    },
+  };
+}
+
 export function createIslandScene(scene) {
   scene.fog = new THREE.FogExp2(0xdcebf4, 0.0052);
 
@@ -631,6 +737,7 @@ export function createIslandScene(scene) {
 
   const env = createEnvironmentDetails();
   scene.add(env);
+  const livingCoast = createLivingCoastEffects(scene);
 
   const cDaySky = new THREE.Color(0x2e79c7);
   const cNightSky = new THREE.Color(0x0c1b36);
@@ -648,6 +755,7 @@ export function createIslandScene(scene) {
     seaMesh: sea.mesh,
     update(elapsedSec) {
       sea.material.uniforms.uTime.value = elapsedSec;
+      livingCoast.update(elapsedSec);
       // Gentle 4-minute day/night cycle starting at bright midday (phase = 0.25)
       const cycle = ((elapsedSec / 240) + 0.25) % 1;
       const sunAngle = cycle * Math.PI * 2;

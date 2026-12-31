@@ -108,6 +108,7 @@ function boot() {
         if (mapKind === "village") senateUI.openVillage(mapId);
         else if (mapKind === "aiCity" || mapKind === "rivalPlayer") senateUI.openAiCity(mapId);
         else if (mapKind === "colonySpot") senateUI.openColonySpot(mapId);
+        else if (mapKind === "island") senateUI.openIsland(mapId);
         else if (mapKind === "playerCity") {
           store.dispatch({ type: "switchCity", cityId: mapId });
           viewMode = "city";
@@ -264,7 +265,7 @@ function boot() {
     }
 
     if (viewMode === "map") {
-      worldMap.update(elapsed);
+      worldMap.update(elapsed, camera, store.getState());
       renderer.render(worldMap.scene, camera);
     } else {
       renderer.render(scene, camera);

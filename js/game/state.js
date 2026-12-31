@@ -29,7 +29,7 @@ import { QUEST_DEFS, evaluateQuests } from "./quests.js";
 
 export const STORAGE_KEY = "crotopia_state";
 export const LEGACY_STORAGE_KEY = "grepolis_polis_state_v1";
-export const STATE_VERSION = 10;
+export const STATE_VERSION = 11;
 export const MAX_BUILD_QUEUE = 2;
 export const MAX_RECRUIT_QUEUE = 4;
 
@@ -192,6 +192,30 @@ export function migrate(raw, now = Date.now()) {
 
   if (!data.world || !Array.isArray(data.world.islands)) {
     data.world = createInitialWorld(now);
+  } else {
+    const freshWorld = createInitialWorld(now);
+    const haveIsl = new Set(data.world.islands.map((i) => i.id));
+    for (const isl of freshWorld.islands) {
+      if (!haveIsl.has(isl.id)) data.world.islands.push(isl);
+      else {
+        const cur = data.world.islands.find((x) => x.id === isl.id);
+        if (cur && !cur.seed) { cur.seed = isl.seed; cur.peak = isl.peak; }
+      }
+    }
+    const haveV = new Set((data.world.villages || []).map((v) => v.id));
+    for (const v of freshWorld.villages) {
+      if (!haveV.has(v.id)) data.world.villages.push(v);
+    }
+    const haveSp = new Set((data.world.colonySpots || []).map((s) => s.id));
+    for (const sp of freshWorld.colonySpots) {
+      if (!haveSp.has(sp.id)) data.world.colonySpots.push(sp);
+    }
+    data.world.aiCities = data.world.aiCities || {};
+    for (const [aid, ai] of Object.entries(freshWorld.aiCities)) {
+      if (!data.world.aiCities[aid] && data.version < 11) {
+        data.world.aiCities[aid] = ai;
+      }
+    }
   }
   for (const city of Object.values(data.cities)) {
     if (!city.islandId) {

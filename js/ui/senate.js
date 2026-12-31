@@ -114,6 +114,12 @@ export function createSenateUI(store, { onClose, showToast } = {}) {
     render(store.getState());
   }
 
+  function openIsland(islandId) {
+    activeMode = { kind: "island", islandId };
+    backdrop.classList.remove("hidden");
+    render(store.getState());
+  }
+
   function openColonySpot(spotId) {
     activeMode = { kind: "colonySpot", spotId };
     backdrop.classList.remove("hidden");
@@ -945,6 +951,38 @@ export function createSenateUI(store, { onClose, showToast } = {}) {
     `;
   }
 
+  function renderIslandView(state, islandId) {
+    const isl = state.world?.islands?.find((i) => i.id === islandId);
+    if (!isl) return;
+    const pCities = Object.values(state.cities).filter((c) => c.islandId === islandId);
+    const aiCities = Object.values(state.world.aiCities || {}).filter((c) => c.islandId === islandId);
+    const rpCities = Object.values(state.world.playerCities || {}).filter((c) => c.islandId === islandId);
+    const villages = (state.world.villages || []).filter((v) => v.islandId === islandId);
+    const spots = (state.world.colonySpots || []).filter((s) => s.islandId === islandId && !s.claimedBy);
+
+    const rows = [
+      ...pCities.map((c) => `<div class="unit-card"><div class="unit-card-top"><span class="senate-row-name">🏛️ ${c.name} (Yours)</span><button class="btn-train" data-switch-city="${c.id}">Enter</button></div></div>`),
+      ...rpCities.map((c) => `<div class="unit-card"><div class="unit-card-top"><span class="senate-row-name">👑 ${c.name} (${c.owner})</span><button class="btn-train" data-inspect-ai="${c.id}">Inspect</button></div></div>`),
+      ...aiCities.map((c) => `<div class="unit-card"><div class="unit-card-top"><span class="senate-row-name">🏰 ${c.name} (${c.points} pts)</span><button class="btn-train" data-inspect-ai="${c.id}">Inspect</button></div></div>`),
+      ...villages.map((v) => `<div class="unit-card"><div class="unit-card-top"><span class="senate-row-name">🏘️ ${v.name} (Mood ${Math.round(v.mood)}%)</span><button class="btn-train" data-inspect-v="${v.id}">Open</button></div></div>`),
+      ...spots.map((s) => `<div class="unit-card"><div class="unit-card-top"><span class="senate-row-name">⚓ ${s.name}</span><button class="btn-train" data-inspect-spot="${s.id}">Colonize</button></div></div>`),
+    ].join("") || `<p class="building-desc">Uninhabited Aegean island.</p>`;
+
+    card.innerHTML = `
+      <div class="popup-header">
+        <div class="popup-title-wrap">
+          <span class="popup-icon">🏝️</span>
+          <div>
+            <h2 class="popup-title">Island of ${isl.name}</h2>
+            <div class="popup-subtitle">Coords (${isl.x}, ${isl.z}) · ${pCities.length + aiCities.length + rpCities.length} cities · ${villages.length} villages</div>
+          </div>
+        </div>
+        <button class="btn-close" data-close="true" aria-label="Close">✕</button>
+      </div>
+      <div class="popup-body"><div class="senate-list">${rows}</div></div>
+    `;
+  }
+
   function renderColonySpotView(state, spotId) {
     const spot = state.world?.colonySpots?.find((s) => s.id === spotId);
     if (!spot) return;
@@ -1070,6 +1108,8 @@ export function createSenateUI(store, { onClose, showToast } = {}) {
       renderSocialView(state, activeMode.tab);
     } else if (activeMode.kind === "colonySpot") {
       renderColonySpotView(state, activeMode.spotId);
+    } else if (activeMode.kind === "island") {
+      renderIslandView(state, activeMode.islandId);
     } else {
       renderBuildingView(city, activeMode.buildingId, now);
     }
@@ -1144,6 +1184,12 @@ export function createSenateUI(store, { onClose, showToast } = {}) {
       openReports();
       return;
     }
+    const insAi = e.target.closest("[data-inspect-ai]");
+    if (insAi) { openAiCity(insAi.getAttribute("data-inspect-ai")); return; }
+    const insV = e.target.closest("[data-inspect-v]");
+    if (insV) { openVillage(insV.getAttribute("data-inspect-v")); return; }
+    const insSp = e.target.closest("[data-inspect-spot]");
+    if (insSp) { openColonySpot(insSp.getAttribute("data-inspect-spot")); return; }
     const swBtn = e.target.closest("[data-switch-city]");
     if (swBtn) {
       const r = store.dispatch({ type: "switchCity", cityId: swBtn.getAttribute("data-switch-city") });

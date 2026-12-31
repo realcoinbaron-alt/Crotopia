@@ -3,6 +3,9 @@
  * Attack types: 'blunt' | 'sharp' | 'distance' | 'naval'
  */
 
+import { MYTH_UNIT_DEFS, MYTH_UNIT_ORDER } from "./gods.js";
+export { MYTH_UNIT_DEFS, MYTH_UNIT_ORDER };
+
 export const LAND_UNIT_ORDER = [
   "swordsman",
   "slinger",
@@ -237,7 +240,7 @@ export const NAVAL_UNIT_DEFS = {
   },
 };
 
-Object.assign(UNIT_DEFS, NAVAL_UNIT_DEFS);
+Object.assign(UNIT_DEFS, NAVAL_UNIT_DEFS, MYTH_UNIT_DEFS);
 
 export function createEmptyUnits() {
   const out = {};

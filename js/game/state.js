@@ -6,6 +6,8 @@
 import { BUILDING_DEFS, BUILDING_ORDER } from "./data/buildings.js";
 import { UNIT_DEFS, createEmptyUnits } from "./data/units.js";
 import { RESEARCH_DEFS } from "./data/research.js";
+import { GOD_DEFS, MYTH_UNIT_DEFS, findSpell } from "./data/gods.js";
+import { randomInt } from "./rng.js";
 import {
   applyProduction,
   canAfford,
@@ -25,7 +27,7 @@ import { QUEST_DEFS, evaluateQuests } from "./quests.js";
 
 export const STORAGE_KEY = "crotopia_state";
 export const LEGACY_STORAGE_KEY = "grepolis_polis_state_v1";
-export const STATE_VERSION = 5;
+export const STATE_VERSION = 6;
 export const MAX_BUILD_QUEUE = 2;
 export const MAX_RECRUIT_QUEUE = 4;
 
@@ -54,6 +56,9 @@ export function createCityState(id = "city_1", name = "Crotopia") {
     caveSilver: 0,
     researched: {},
     researchQueue: [],
+    god: null,
+    favor: 0,
+    activeBuffs: {},
   };
 }
 
@@ -145,6 +150,9 @@ export function migrate(raw, now = Date.now()) {
     city.caveSilver = Number(city.caveSilver) || 0;
     city.researched = city.researched && typeof city.researched === "object" ? city.researched : {};
     city.researchQueue = Array.isArray(city.researchQueue) ? city.researchQueue : [];
+    city.god = city.god && GOD_DEFS[city.god] ? city.god : null;
+    city.favor = Number(city.favor) || 0;
+    city.activeBuffs = city.activeBuffs && typeof city.activeBuffs === "object" ? city.activeBuffs : {};
   }
 
   data.quests = data.quests || {};
@@ -539,6 +547,99 @@ export function applyAction(state, action, now = Date.now()) {
     const entry = { techId, startedAt, finishesAt, durationSec: def.durationSec };
     city.researchQueue.push(entry);
     return { ok: true, entry };
+  }
+
+  if (action.type === "chooseGod") {
+    const godId = action.godId;
+    if (!GOD_DEFS[godId]) return { ok: false, error: "Unknown god" };
+    if ((city.buildings.temple?.level ?? 0) < 1) {
+      return { ok: false, error: "Build a Temple first" };
+    }
+    if (city.god !== godId) {
+      city.god = godId;
+      city.favor = 50; // Welcome blessing for choosing a patron god
+    }
+    return { ok: true, god: GOD_DEFS[godId] };
+  }
+
+  if (action.type === "castSpell") {
+    const found = findSpell(action.spellId);
+    if (!found) return { ok: false, error: "Unknown spell" };
+    if (city.god !== found.god.id) {
+      return { ok: false, error: `Must worship ${found.god.name}` };
+    }
+    const sp = found.spell;
+    if ((city.favor || 0) < sp.favorCost) {
+      return { ok: false, error: `Need ${sp.favorCost} Favor` };
+    }
+    city.favor -= sp.favorCost;
+    const cap = getStorageCap(city);
+    const eff = sp.effect;
+    if (eff.kind === "grantRes") {
+      city.resources.wood = Math.min(cap, city.resources.wood + eff.wood);
+      city.resources.stone = Math.min(cap, city.resources.stone + eff.stone);
+      city.resources.silver = Math.min(cap, city.resources.silver + eff.silver);
+    } else if (eff.kind === "grantUnit") {
+      city.units[eff.unit] = (city.units[eff.unit] || 0) + eff.count;
+    } else if (eff.kind === "randomTroops") {
+      const pool = ["swordsman", "slinger", "archer", "hoplite"];
+      for (let i = 0; i < eff.count; i++) {
+        const pick = pool[randomInt(state, 0, pool.length - 1)];
+        city.units[pick] = (city.units[pick] || 0) + 1;
+      }
+    } else if (eff.kind === "helmShadow") {
+      city.units.hoplite = (city.units.hoplite || 0) + 2;
+      city.caveSilver = (city.caveSilver || 0) + 150;
+    } else if (eff.kind === "buff") {
+      city.activeBuffs[eff.buffId] = now + eff.durationSec * 1000;
+    }
+    return { ok: true, spell: sp };
+  }
+
+  if (action.type === "recruitMyth") {
+    const unitId = action.unit;
+    const def = MYTH_UNIT_DEFS[unitId];
+    if (!def) return { ok: false, error: "Unknown mythical unit" };
+    if (city.god !== def.god) {
+      return { ok: false, error: `Requires worshipping ${GOD_DEFS[def.god].name}` };
+    }
+    if ((city.buildings.temple?.level ?? 0) < def.minTemple) {
+      return { ok: false, error: `Requires Temple Lv. ${def.minTemple}` };
+    }
+    if ((city.favor || 0) < def.favorCost) {
+      return { ok: false, error: `Need ${def.favorCost} Favor` };
+    }
+    if (!canAfford(city.resources, def.cost)) {
+      return { ok: false, error: "Not enough resources" };
+    }
+    const pop = getPopulationStats(city);
+    if (def.pop > pop.free) {
+      return { ok: false, error: "Not enough free population" };
+    }
+    const queue = def.category === "naval" ? city.navalQueue : city.recruitQueue;
+    if (queue.length >= MAX_RECRUIT_QUEUE) {
+      return { ok: false, error: "Training queue full" };
+    }
+    city.favor -= def.favorCost;
+    city.resources.wood -= def.cost.wood;
+    city.resources.stone -= def.cost.stone;
+    city.resources.silver -= def.cost.silver;
+
+    const unitTimeSec = def.trainTimeSec;
+    const lastFinish = queue.length > 0 ? queue[queue.length - 1].finishesAt : now;
+    const startedAt = Math.max(now, lastFinish);
+    const order = {
+      unitId,
+      totalCount: 1,
+      remaining: 1,
+      unitTimeSec,
+      startedAt,
+      nextUnitAt: startedAt + unitTimeSec * 1000,
+      finishesAt: startedAt + unitTimeSec * 1000,
+      unitCost: def.cost,
+    };
+    queue.push(order);
+    return { ok: true, order };
   }
 
   if (action.type === "claimQuest") {

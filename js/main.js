@@ -155,6 +155,10 @@ function boot() {
       buildings.setSelected("academy");
       senateUI.openAcademy("tech");
     },
+    openTemple: () => {
+      buildings.setSelected("temple");
+      senateUI.openTemple("worship");
+    },
     closePopup: () => senateUI.close(),
   };
 

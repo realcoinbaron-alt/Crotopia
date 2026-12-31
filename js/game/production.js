@@ -6,8 +6,9 @@
 import { BUILDING_DEFS, BUILDING_ORDER } from "./data/buildings.js";
 import { LAND_UNIT_ORDER, NAVAL_UNIT_ORDER, UNIT_DEFS } from "./data/units.js";
 import { RESEARCH_DEFS, RESEARCH_ORDER } from "./data/research.js";
+import { GOD_DEFS, GOD_ORDER, MYTH_UNIT_DEFS, MYTH_UNIT_ORDER } from "./data/gods.js";
 
-export { BUILDING_DEFS, BUILDING_ORDER, LAND_UNIT_ORDER, NAVAL_UNIT_ORDER, UNIT_DEFS, RESEARCH_DEFS, RESEARCH_ORDER };
+export { BUILDING_DEFS, BUILDING_ORDER, LAND_UNIT_ORDER, NAVAL_UNIT_ORDER, MYTH_UNIT_ORDER, MYTH_UNIT_DEFS, UNIT_DEFS, RESEARCH_DEFS, RESEARCH_ORDER, GOD_DEFS, GOD_ORDER };
 
 /**
  * Helper to resolve a city from either a full state or a city object.
@@ -90,7 +91,8 @@ export function getProductionRates(stateOrCity) {
   const templeLvl = city.buildings.temple?.level ?? 0;
   const senateLvl = city.buildings.senate?.level ?? 1;
 
-  const templeMult = 1 + templeLvl * 0.06;
+  const happyMult = city.activeBuffs?.happiness > Date.now() ? 1.5 : 1;
+  const templeMult = (1 + templeLvl * 0.06) * happyMult;
 
   const baseWood = 6 + senateLvl * 2;
   const baseStone = 5 + senateLvl * 2;
@@ -147,7 +149,8 @@ export function getShipTimeSec(stateOrCity, unitId) {
   if (!def) return 15;
   const harborLvl = city.buildings.harbor?.level ?? 1;
   const swMult = city.researched?.shipwright ? 0.85 : 1;
-  const speedMult = Math.max(0.42, (1 - Math.max(0, harborLvl - 1) * 0.03) * swMult);
+  const oceanMult = city.activeBuffs?.call_ocean > Date.now() ? 0.6 : 1;
+  const speedMult = Math.max(0.32, (1 - Math.max(0, harborLvl - 1) * 0.03) * swMult * oceanMult);
   return Math.max(4, Math.round(def.trainTimeSec * speedMult));
 }
 
@@ -156,7 +159,8 @@ export function getRecruitTimeSec(stateOrCity, unitId) {
   const def = UNIT_DEFS[unitId];
   if (!def) return 10;
   const barracksLvl = city.buildings.barracks?.level ?? 1;
-  const speedMult = Math.max(0.5, 1 - Math.max(0, barracksLvl - 1) * 0.03);
+  const growthMult = city.activeBuffs?.pop_growth > Date.now() ? 0.6 : 1;
+  const speedMult = Math.max(0.35, (1 - Math.max(0, barracksLvl - 1) * 0.03) * growthMult);
   return Math.max(2, Math.round(def.trainTimeSec * speedMult));
 }
 
@@ -216,6 +220,14 @@ export function canAfford(resources, cost) {
   );
 }
 
+export function getFavorRatePerMin(stateOrCity) {
+  const city = resolveCity(stateOrCity);
+  if (!city.god) return 0;
+  const templeLvl = city.buildings.temple?.level ?? 0;
+  if (templeLvl <= 0) return 0;
+  return Math.round(8 * Math.sqrt(templeLvl) * 10) / 10;
+}
+
 export function applyProduction(city, dtSec) {
   if (dtSec <= 0) return;
   const { perSec } = getProductionRates(city);
@@ -224,4 +236,8 @@ export function applyProduction(city, dtSec) {
   city.resources.wood = Math.min(cap, city.resources.wood + perSec.wood * dtSec);
   city.resources.stone = Math.min(cap, city.resources.stone + perSec.stone * dtSec);
   city.resources.silver = Math.min(cap, city.resources.silver + perSec.silver * dtSec);
+  const favorPerMin = getFavorRatePerMin(city);
+  if (favorPerMin > 0) {
+    city.favor = Math.min(500, (city.favor || 0) + (favorPerMin / 60) * dtSec);
+  }
 }

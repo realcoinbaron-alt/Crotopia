@@ -1,6 +1,9 @@
 import {
   BUILDING_DEFS,
   BUILDING_ORDER,
+  GOD_DEFS,
+  GOD_ORDER,
+  MYTH_UNIT_DEFS,
   LAND_UNIT_ORDER,
   NAVAL_UNIT_ORDER,
   RESEARCH_DEFS,
@@ -10,6 +13,7 @@ import {
   checkBuildingRequirements,
   getCaveCap,
   getEffectiveLevel,
+  getFavorRatePerMin,
   getPopulationStats,
   getRecruitCost,
   getRecruitTimeSec,
@@ -67,6 +71,10 @@ export function createSenateUI(store, { onClose, showToast } = {}) {
       openAcademy("tech");
       return;
     }
+    if (buildingId === "temple") {
+      openTemple("worship");
+      return;
+    }
     activeMode = { kind: "building", buildingId };
     backdrop.classList.remove("hidden");
     render(store.getState());
@@ -86,6 +94,12 @@ export function createSenateUI(store, { onClose, showToast } = {}) {
 
   function openAcademy(tab = "tech") {
     activeMode = { kind: "academy", tab };
+    backdrop.classList.remove("hidden");
+    render(store.getState());
+  }
+
+  function openTemple(tab = "worship") {
+    activeMode = { kind: "temple", tab };
     backdrop.classList.remove("hidden");
     render(store.getState());
   }
@@ -543,6 +557,96 @@ export function createSenateUI(store, { onClose, showToast } = {}) {
     `;
   }
 
+  function renderTempleView(city, tab, now) {
+    const curLvl = city.buildings.temple?.level ?? 0;
+    const patron = city.god ? GOD_DEFS[city.god] : null;
+    const favor = Math.floor(city.favor || 0);
+    const rate = getFavorRatePerMin(city);
+    const pop = getPopulationStats(city);
+
+    const godsGrid = GOD_ORDER.map((id) => {
+      const g = GOD_DEFS[id];
+      const active = city.god === id;
+      return `
+        <div class="unit-card">
+          <div class="unit-card-top">
+            <div>
+              <div class="senate-row-name">${g.icon} ${g.name} <span class="senate-row-lvl">${g.title}</span></div>
+              <div class="senate-row-effect">${g.description}</div>
+            </div>
+            <button class="btn-train" data-choose-god="${id}" ${active ? "disabled" : ""}>
+              ${active ? "Worshipped" : "Worship"}
+            </button>
+          </div>
+        </div>
+      `;
+    }).join("");
+
+    let spellsHtml = "";
+    if (patron) {
+      const myth = MYTH_UNIT_DEFS[patron.mythUnit];
+      const canMyth =
+        favor >= myth.favorCost && canAfford(city.resources, myth.cost) && pop.free >= myth.pop;
+      spellsHtml = `
+        <div class="section-label">Divine Spells of ${patron.name}</div>
+        <div class="senate-list">
+          ${patron.spells
+            .map((sp) => {
+              const canCast = favor >= sp.favorCost;
+              return `
+                <div class="unit-card">
+                  <div class="unit-card-top">
+                    <div>
+                      <div class="senate-row-name">${sp.icon} ${sp.name} <span class="senate-row-lvl">(⚡ ${sp.favorCost} Favor)</span></div>
+                      <div class="senate-row-effect">${sp.description}</div>
+                    </div>
+                    <button class="btn-train" data-cast-spell="${sp.id}" ${canCast ? "" : "disabled"}>Cast</button>
+                  </div>
+                </div>
+              `;
+            })
+            .join("")}
+        </div>
+        <div class="section-label">Mythical Unit</div>
+        <div class="unit-card">
+          <div class="unit-card-top">
+            <div>
+              <div class="senate-row-name">${myth.icon} ${myth.name} <span class="senate-row-lvl">(Owned: ${city.units[myth.id] || 0})</span></div>
+              <div class="senate-row-effect">${myth.description}</div>
+              <div class="unit-stats-line"><span>ATK ${myth.attack}</span><span>⚡ ${myth.favorCost} Favor</span><span>👥 ${myth.pop}</span></div>
+            </div>
+            <button class="btn-train" data-recruit-myth="${myth.id}" ${canMyth ? "" : "disabled"}>Summon</button>
+          </div>
+          ${renderCostChips(city, myth.cost, pop.free, myth.trainTimeSec)}
+        </div>
+      `;
+    }
+
+    card.innerHTML = `
+      <div class="popup-header">
+        <div class="popup-title-wrap">
+          <span class="popup-icon">${patron ? patron.icon : "⚡"}</span>
+          <div>
+            <h2 class="popup-title">Temple of Olympus</h2>
+            <div class="popup-subtitle">Level ${curLvl} · ${patron ? `${patron.name} · ⚡ ${favor}/500 (+${rate}/m)` : "Choose a Patron God"}</div>
+          </div>
+        </div>
+        <button class="btn-close" data-close="true" aria-label="Close">✕</button>
+      </div>
+      <div class="popup-body">
+        <div class="tab-bar">
+          <button class="tab-btn ${tab === "worship" ? "active" : ""}" data-temple-tab="worship">⚡ Gods &amp; Spells</button>
+          <button class="tab-btn ${tab === "upgrade" ? "active" : ""}" data-temple-tab="upgrade">🔨 Upgrade Temple</button>
+        </div>
+        ${
+          tab === "upgrade"
+            ? renderBuildingBody(city, "temple", now)
+            : `${spellsHtml}<div class="section-label">Pantheon</div><div class="senate-list">${godsGrid}</div>`
+        }
+      </div>
+    `;
+  }
+
   function renderSenateView(city, now) {
     const senateLvl = city.buildings.senate?.level ?? 1;
     const pop = getPopulationStats(city);
@@ -617,6 +721,8 @@ export function createSenateUI(store, { onClose, showToast } = {}) {
       renderHarborView(city, activeMode.tab, now);
     } else if (activeMode.kind === "academy") {
       renderAcademyView(city, activeMode.tab, now);
+    } else if (activeMode.kind === "temple") {
+      renderTempleView(city, activeMode.tab, now);
     } else {
       renderBuildingView(city, activeMode.buildingId, now);
     }
@@ -638,6 +744,48 @@ export function createSenateUI(store, { onClose, showToast } = {}) {
     const tabBtn = e.target.closest("[data-barracks-tab]");
     if (tabBtn) {
       openBarracks(tabBtn.getAttribute("data-barracks-tab"));
+      return;
+    }
+    const tTabBtn = e.target.closest("[data-temple-tab]");
+    if (tTabBtn) {
+      openTemple(tTabBtn.getAttribute("data-temple-tab"));
+      return;
+    }
+    const godBtn = e.target.closest("[data-choose-god]");
+    if (godBtn) {
+      const godId = godBtn.getAttribute("data-choose-god");
+      const res = store.dispatch({ type: "chooseGod", godId });
+      if (res.ok) {
+        showToast?.(`${res.god.icon} Crotopia now worships ${res.god.name}!`);
+        render(store.getState());
+      } else {
+        showToast?.(res.error);
+      }
+      return;
+    }
+    const spellBtn = e.target.closest("[data-cast-spell]");
+    if (spellBtn) {
+      const spellId = spellBtn.getAttribute("data-cast-spell");
+      const res = store.dispatch({ type: "castSpell", spellId });
+      if (res.ok) {
+        showToast?.(`${res.spell.icon} Cast ${res.spell.name}!`);
+        render(store.getState());
+      } else {
+        showToast?.(res.error);
+      }
+      return;
+    }
+    const mythBtn = e.target.closest("[data-recruit-myth]");
+    if (mythBtn) {
+      const unit = mythBtn.getAttribute("data-recruit-myth");
+      const res = store.dispatch({ type: "recruitMyth", unit });
+      if (res.ok) {
+        const m = MYTH_UNIT_DEFS[unit];
+        showToast?.(`${m.icon} Summoning ${m.name}!`);
+        render(store.getState());
+      } else {
+        showToast?.(res.error);
+      }
       return;
     }
     const aTabBtn = e.target.closest("[data-academy-tab]");
@@ -756,6 +904,7 @@ export function createSenateUI(store, { onClose, showToast } = {}) {
     openBarracks,
     openHarbor,
     openAcademy,
+    openTemple,
     openSenate,
     close,
     render,

@@ -29,7 +29,7 @@ import { QUEST_DEFS, evaluateQuests } from "./quests.js";
 
 export const STORAGE_KEY = "crotopia_state";
 export const LEGACY_STORAGE_KEY = "grepolis_polis_state_v1";
-export const STATE_VERSION = 11;
+export const STATE_VERSION = 12;
 export const MAX_BUILD_QUEUE = 2;
 export const MAX_RECRUIT_QUEUE = 4;
 
@@ -103,6 +103,7 @@ export function createInitialState(now = Date.now(), seed = 133742) {
     createdAt: now,
     lastTickAt: now,
     quests,
+    stats: { demandedCount: 0, raidedCount: 0, reportsRead: 0, spellsCast: 0, aiAttacksSent: 0 },
     world: createInitialWorld(now),
     movements: [],
     stationedSupport: [],
@@ -227,6 +228,7 @@ export function migrate(raw, now = Date.now()) {
   if (!Array.isArray(data.movements)) data.movements = [];
   if (!Array.isArray(data.stationedSupport)) data.stationedSupport = [];
   if (!Array.isArray(data.reports)) data.reports = [];
+  if (!data.stats || typeof data.stats !== "object") data.stats = { demandedCount: 0, raidedCount: 0, reportsRead: 0, spellsCast: 0, aiAttacksSent: 0 };
   if (!data.social || !data.social.alliances) data.social = createInitialSocial(now);
   data.version = STATE_VERSION;
   return data;
@@ -420,6 +422,49 @@ export function tickState(state, now = Date.now()) {
           }
           state.reports.unshift(rep);
           newReports.push(rep);
+        }
+      } else if (mv.kind === "villageRaid") {
+        const origin = state.cities[mv.fromCityId];
+        const v = state.world?.villages?.find((x) => x.id === mv.villageId);
+        if (origin && v) {
+          // Light village militia defense scaled by level & low mood
+          const militiaCount = Math.max(1, v.level + (v.mood < 50 ? 2 : 0));
+          const villageProxy = {
+            name: v.name,
+            wallLevel: 0,
+            units: { swordsman: militiaCount },
+            resources: {
+              wood: 140 * v.level,
+              stone: 140 * v.level,
+              silver: 110 * v.level,
+            },
+          };
+          const rep = resolveBattle(state, {
+            attackerName: origin.name,
+            attackerCity: origin,
+            attackerUnits: mv.units,
+            defender: villageProxy,
+            defenderName: v.name,
+            isSea: false,
+            now,
+          });
+          rep.isVillageRaid = true;
+          rep.villageId = v.id;
+          v.mood = Math.max(15, v.mood - 18);
+          v.cooldownUntil = now + 25000;
+          state.reports.unshift(rep);
+          if (state.reports.length > 30) state.reports.length = 30;
+          newReports.push(rep);
+
+          const hasSurvivors = Object.values(rep.survivors || {}).some((c) => c > 0);
+          if (hasSurvivors) {
+            const travelMs = Math.max(4000, mv.arrivesAt - mv.departedAt);
+            mv.returning = true;
+            mv.units = rep.survivors;
+            mv.loot = rep.loot;
+            mv.returnsAt = now + travelMs;
+            remainingMovements.push(mv);
+          }
         }
       } else if (mv.kind === "support") {
         state.stationedSupport.push({
@@ -824,6 +869,9 @@ export function applyAction(state, action, now = Date.now()) {
     } else if (eff.kind === "buff") {
       city.activeBuffs[eff.buffId] = now + eff.durationSec * 1000;
     }
+    state.stats = state.stats || {};
+    state.stats.spellsCast = (state.stats.spellsCast || 0) + 1;
+    evaluateQuests(state);
     return { ok: true, spell: sp };
   }
 
@@ -893,7 +941,48 @@ export function applyAction(state, action, now = Date.now()) {
     city.resources.silver = Math.min(cap, city.resources.silver + Math.round(gain * 0.8));
     v.cooldownUntil = now + (isLoot ? 35000 : 25000);
     if (isLoot) v.mood = Math.max(0, v.mood - 22);
+    state.stats = state.stats || {};
+    state.stats.demandedCount = (state.stats.demandedCount || 0) + 1;
+    evaluateQuests(state);
     return { ok: true, gain, village: v };
+  }
+
+  if (action.type === "raidVillage") {
+    const v = state.world?.villages?.find((x) => x.id === action.villageId);
+    if (!v) return { ok: false, error: "Unknown farming village" };
+    const sent = {};
+    let totalCount = 0;
+    for (const [id, rawC] of Object.entries(action.units || {})) {
+      const c = Math.floor(Number(rawC) || 0);
+      if (c <= 0) continue;
+      if (UNIT_DEFS[id]?.category !== "land") continue;
+      if ((city.units[id] || 0) < c) return { ok: false, error: `Not enough ${UNIT_DEFS[id]?.name || id}` };
+      sent[id] = c;
+      totalCount += c;
+    }
+    if (totalCount <= 0) return { ok: false, error: "Select at least 1 land unit to raid" };
+    for (const [id, c] of Object.entries(sent)) city.units[id] -= c;
+
+    // Fast home-island raid travel time (6..14s) so the player watches troops march & return
+    const travelSec = Math.max(6, Math.min(14, computeTravelSec(city, v, sent)));
+    const mv = {
+      id: `mv_vraid_${now}_${randomInt(state, 100, 999)}`,
+      kind: "villageRaid",
+      fromCityId: city.id,
+      fromName: city.name,
+      villageId: v.id,
+      toName: v.name,
+      isSea: false,
+      units: sent,
+      departedAt: now,
+      arrivesAt: now + travelSec * 1000,
+      returning: false,
+    };
+    state.movements.push(mv);
+    state.stats = state.stats || {};
+    state.stats.raidedCount = (state.stats.raidedCount || 0) + 1;
+    evaluateQuests(state);
+    return { ok: true, movement: mv, travelSec };
   }
 
   if (action.type === "villageTrade") {
@@ -956,6 +1045,9 @@ export function applyAction(state, action, now = Date.now()) {
       returning: false,
     };
     state.movements.push(mv);
+    state.stats = state.stats || {};
+    state.stats.aiAttacksSent = (state.stats.aiAttacksSent || 0) + 1;
+    evaluateQuests(state);
     return { ok: true, movement: mv, travelSec };
   }
 
@@ -1097,6 +1189,9 @@ export function applyAction(state, action, now = Date.now()) {
 
   if (action.type === "markReportsRead") {
     for (const r of state.reports || []) r.read = true;
+    state.stats = state.stats || {};
+    state.stats.reportsRead = (state.stats.reportsRead || 0) + 1;
+    evaluateQuests(state);
     return { ok: true };
   }
 

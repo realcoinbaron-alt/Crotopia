@@ -134,3 +134,19 @@ test("Support movements station troops and Recall returns them safely", () => {
   tickState(s, t0 + 240000);
   assert.equal(city.units.hoplite, 10);
 });
+
+test("Home-island village raid resolves deterministically, updates quest stats, and has 28 dense islands", () => {
+  const t0 = 1700000000000;
+  const s = createInitialState(t0);
+  assert.ok(s.world.islands.length >= 28);
+  const city = getActiveCity(s);
+  city.units.hoplite = 8;
+
+  const r = applyAction(s, { type: "raidVillage", villageId: "v_delos_1", units: { hoplite: 6 } }, t0);
+  assert.equal(r.ok, true);
+  assert.equal(s.stats.raidedCount, 1);
+  assert.equal(s.quests.q_raid_village.completed, true);
+
+  tickState(s, t0 + 60000);
+  assert.ok(s.reports.some((rep) => rep.isVillageRaid && rep.attackerWon));
+});

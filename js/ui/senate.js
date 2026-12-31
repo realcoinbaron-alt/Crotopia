@@ -23,6 +23,8 @@ import {
   getUpgradeCost,
 } from "../game/production.js";
 import { MAX_BUILD_QUEUE, MAX_RECRUIT_QUEUE, getActiveCity } from "../game/state.js";
+import { getAllQuests } from "../game/quests.js";
+import { computeTravelSec } from "../game/combat.js";
 
 function formatDuration(sec) {
   if (sec < 60) return `${sec}s`;
@@ -41,11 +43,13 @@ function formatLeft(ms) {
  * - Barracks recruitment & unit roster popup
  * - Full Senate upgrade panel
  */
-export function createSenateUI(store, { onClose, showToast } = {}) {
+export function createSenateUI(store, { onClose, showToast, onGuideQuest } = {}) {
   const backdrop = document.getElementById("popup-backdrop");
   const card = document.getElementById("popup-card");
 
-  let activeMode = null; // null | { kind: 'building', buildingId } | { kind: 'barracks', tab: 'recruit' | 'upgrade' } | { kind: 'senate' }
+  let activeMode = null;
+  let activeGuideSelector = null;
+  let raidDraft = {}; // unitId -> count // null | { kind: 'building', buildingId } | { kind: 'barracks', tab: 'recruit' | 'upgrade' } | { kind: 'senate' }
 
   function close() {
     activeMode = null;
@@ -108,10 +112,34 @@ export function createSenateUI(store, { onClose, showToast } = {}) {
     render(store.getState());
   }
 
-  function openVillage(villageId) {
-    activeMode = { kind: "village", villageId };
+  function openVillage(villageId, sub = "main") {
+    activeMode = { kind: "village", villageId, sub };
+    if (sub === "raid") {
+      const city = getActiveCity(store.getState());
+      raidDraft = {};
+      for (const id of LAND_UNIT_ORDER) {
+        if ((city.units[id] || 0) > 0) raidDraft[id] = city.units[id];
+      }
+    }
     backdrop.classList.remove("hidden");
     render(store.getState());
+  }
+
+  function openQuestList() {
+    activeMode = { kind: "quests" };
+    backdrop.classList.remove("hidden");
+    render(store.getState());
+  }
+
+  function openRaidResult(report) {
+    activeMode = { kind: "raidResult", report };
+    backdrop.classList.remove("hidden");
+    render(store.getState());
+  }
+
+  function setGuideSelector(sel) {
+    activeGuideSelector = sel || null;
+    if (activeMode) render(store.getState());
   }
 
   function openIsland(islandId) {
@@ -694,11 +722,64 @@ export function createSenateUI(store, { onClose, showToast } = {}) {
     `;
   }
 
-  function renderVillageView(state, villageId, now) {
+  function renderVillageView(state, villageId, sub, now) {
     const v = state.world?.villages?.find((x) => x.id === villageId);
     if (!v) return;
+    const city = getActiveCity(state);
     const onCd = v.cooldownUntil > now;
     const cdText = onCd ? `Ready in ${formatLeft(v.cooldownUntil - now)}` : "Ready";
+
+    if (sub === "raid") {
+      const availLand = LAND_UNIT_ORDER.filter((id) => (city.units[id] || 0) > 0);
+      const totalSelected = Object.values(raidDraft).reduce((a, b) => a + b, 0);
+      const travelSec = Math.max(6, Math.min(14, computeTravelSec(city, v, raidDraft)));
+      const rows = availLand.length === 0
+        ? `<p class="building-desc">No land troops available! Recruit Swordsmen or Hoplites at your Barracks first.</p>`
+        : availLand
+            .map((id) => {
+              const u = UNIT_DEFS[id];
+              const max = city.units[id] || 0;
+              const cur = Math.min(max, raidDraft[id] || 0);
+              return `
+                <div class="unit-card">
+                  <div class="unit-card-top">
+                    <div>
+                      <div class="senate-row-name">${u.icon} ${u.name}</div>
+                      <div class="senate-row-effect">Available: ${max} · ATK ${u.attack} · Loot ${u.loot}</div>
+                    </div>
+                    <div class="unit-actions">
+                      <button class="btn-train" data-raid-adj="${id}:-1">−</button>
+                      <strong style="min-width:26px;text-align:center">${cur}</strong>
+                      <button class="btn-train" data-raid-adj="${id}:1">+</button>
+                    </div>
+                  </div>
+                </div>
+              `;
+            })
+            .join("");
+
+      card.innerHTML = `
+        <div class="popup-header">
+          <div class="popup-title-wrap">
+            <span class="popup-icon">⚔️</span>
+            <div>
+              <h2 class="popup-title">Raid ${v.name}</h2>
+              <div class="popup-subtitle">⏱ Travel: ${travelSec}s each way · ${totalSelected} troops selected</div>
+            </div>
+          </div>
+          <button class="btn-close" data-close="true" aria-label="Close">✕</button>
+        </div>
+        <div class="popup-body">
+          <div class="senate-list">${rows}</div>
+          <div class="popup-actions">
+            <button class="btn-secondary" data-back-village="${v.id}">← Back</button>
+            <button class="btn-primary" data-launch-vraid="${v.id}" ${totalSelected > 0 ? "" : "disabled"}>⚔️ Attack Now (${travelSec}s)</button>
+          </div>
+        </div>
+      `;
+      return;
+    }
+
     card.innerHTML = `
       <div class="popup-header">
         <div class="popup-title-wrap">
@@ -711,16 +792,85 @@ export function createSenateUI(store, { onClose, showToast } = {}) {
         <button class="btn-close" data-close="true" aria-label="Close">✕</button>
       </div>
       <div class="popup-body">
-        <p class="building-desc">Demand regular tribute peacefully, loot for double yield (lowers mood), or trade surplus goods at a 1:1.15 rate.</p>
+        <p class="building-desc">Demand peaceful tribute, send your army to Raid for big plunder, or trade surplus goods at 1:1.15.</p>
         <div class="popup-actions">
-          <button class="btn-primary" data-village-demand="${v.id}" ${onCd ? "disabled" : ""}>🌾 Demand Tribute</button>
-          <button class="btn-secondary" data-village-loot="${v.id}" ${onCd || v.mood < 30 ? "disabled" : ""}>⚔️ Loot (-22% Mood)</button>
+          <button class="btn-primary" data-village-demand="${v.id}" ${onCd ? "disabled" : ""}>🌾 Demand</button>
+          <button class="btn-primary" data-open-raid="${v.id}" style="background:linear-gradient(180deg,#d9534f,#a8322e);color:#fff">⚔️ Raid (Attack)</button>
         </div>
         <div class="section-label">Quick Trade (100 → 115)</div>
         <div class="popup-actions">
           <button class="btn-train" data-vtrade="${v.id}:wood:stone">🪵→🪨</button>
           <button class="btn-train" data-vtrade="${v.id}:stone:silver">🪨→🪙</button>
           <button class="btn-train" data-vtrade="${v.id}:silver:wood">🪙→🪵</button>
+        </div>
+      </div>
+    `;
+  }
+
+  function renderQuestListView(state) {
+    const all = getAllQuests(state);
+    const doneCount = all.filter((q) => q.claimed).length;
+    const rows = all
+      .map(
+        (q) => `
+        <div class="unit-card">
+          <div class="unit-card-top">
+            <div>
+              <div class="senate-row-name">${q.claimed ? "✅" : q.completed ? "✨" : "📜"} ${q.title}</div>
+              <div class="senate-row-effect">${q.description}</div>
+              <div class="senate-row-lvl">${q.progress} · 🪵${q.reward.wood} 🪨${q.reward.stone} 🪙${q.reward.silver}</div>
+            </div>
+            <div class="unit-actions">
+              ${
+                q.claimed
+                  ? `<span class="roster-chip">Done</span>`
+                  : q.completed
+                  ? `<button class="btn-claim" data-claim-q="${q.id}">Claim</button>`
+                  : `<button class="btn-train" data-guide-q="${q.id}">🎯 Guide</button>`
+              }
+            </div>
+          </div>
+        </div>
+      `
+      )
+      .join("");
+
+    card.innerHTML = `
+      <div class="popup-header">
+        <div class="popup-title-wrap">
+          <span class="popup-icon">📋</span>
+          <div>
+            <h2 class="popup-title">Crotopia Quests</h2>
+            <div class="popup-subtitle">${doneCount} / ${all.length} completed · Tap Guide to learn</div>
+          </div>
+        </div>
+        <button class="btn-close" data-close="true" aria-label="Close">✕</button>
+      </div>
+      <div class="popup-body"><div class="senate-list">${rows}</div></div>
+    `;
+  }
+
+  function renderRaidResultView(report) {
+    if (!report) return;
+    card.innerHTML = `
+      <div class="popup-header">
+        <div class="popup-title-wrap">
+          <span class="popup-icon">${report.attackerWon ? "🏆" : "💀"}</span>
+          <div>
+            <h2 class="popup-title">${report.attackerWon ? "Raid Victory!" : "Raid Repelled"}</h2>
+            <div class="popup-subtitle">${report.attackerName} vs ${report.defenderName} · Luck ${report.luckPct >= 0 ? "+" : ""}${report.luckPct}%</div>
+          </div>
+        </div>
+        <button class="btn-close" data-close="true" aria-label="Close">✕</button>
+      </div>
+      <div class="popup-body">
+        <div class="stat-grid">
+          <div class="stat-box"><div class="stat-label">Plundered Loot</div><div class="stat-value">🪵${report.loot.wood} 🪨${report.loot.stone} 🪙${report.loot.silver}</div></div>
+          <div class="stat-box"><div class="stat-label">Survivors Returning</div><div class="stat-value">${Object.values(report.survivors || {}).reduce((a, b) => a + b, 0)} troops</div></div>
+        </div>
+        <div class="popup-actions">
+          <button class="btn-primary" data-close="true">Awesome!</button>
+          <button class="btn-secondary" data-open-reports="true">📜 All Reports</button>
         </div>
       </div>
     `;
@@ -1097,7 +1247,11 @@ export function createSenateUI(store, { onClose, showToast } = {}) {
     } else if (activeMode.kind === "temple") {
       renderTempleView(city, activeMode.tab, now);
     } else if (activeMode.kind === "village") {
-      renderVillageView(state, activeMode.villageId, now);
+      renderVillageView(state, activeMode.villageId, activeMode.sub || "main", now);
+    } else if (activeMode.kind === "quests") {
+      renderQuestListView(state);
+    } else if (activeMode.kind === "raidResult") {
+      renderRaidResultView(activeMode.report);
     } else if (activeMode.kind === "aiCity") {
       renderAiCityView(state, activeMode.aiId);
     } else if (activeMode.kind === "reports") {
@@ -1112,6 +1266,10 @@ export function createSenateUI(store, { onClose, showToast } = {}) {
       renderIslandView(state, activeMode.islandId);
     } else {
       renderBuildingView(city, activeMode.buildingId, now);
+    }
+    if (activeGuideSelector) {
+      const targetEl = card.querySelector(activeGuideSelector);
+      if (targetEl) targetEl.classList.add("guide-pulse");
     }
   }
 
@@ -1258,6 +1416,50 @@ export function createSenateUI(store, { onClose, showToast } = {}) {
         openReports();
       } else {
         showToast?.(res.error);
+      }
+      return;
+    }
+    const qClaim = e.target.closest("[data-claim-q]");
+    if (qClaim) {
+      const r = store.dispatch({ type: "claimQuest", questId: qClaim.getAttribute("data-claim-q") });
+      if (r.ok) showToast?.(`✨ Claimed +${r.reward.wood}🪵 +${r.reward.stone}🪨 +${r.reward.silver}🪙!`);
+      render(store.getState());
+      return;
+    }
+    const qGuide = e.target.closest("[data-guide-q]");
+    if (qGuide) {
+      const qid = qGuide.getAttribute("data-guide-q");
+      close();
+      onGuideQuest?.(qid);
+      return;
+    }
+    const openRaid = e.target.closest("[data-open-raid]");
+    if (openRaid) {
+      openVillage(openRaid.getAttribute("data-open-raid"), "raid");
+      return;
+    }
+    const backV = e.target.closest("[data-back-village]");
+    if (backV) {
+      openVillage(backV.getAttribute("data-back-village"), "main");
+      return;
+    }
+    const adj = e.target.closest("[data-raid-adj]");
+    if (adj) {
+      const [uid, deltaStr] = adj.getAttribute("data-raid-adj").split(":");
+      const max = getActiveCity(store.getState()).units[uid] || 0;
+      raidDraft[uid] = Math.max(0, Math.min(max, (raidDraft[uid] || 0) + Number(deltaStr)));
+      render(store.getState());
+      return;
+    }
+    const launchV = e.target.closest("[data-launch-vraid]");
+    if (launchV) {
+      const vid = launchV.getAttribute("data-launch-vraid");
+      const r = store.dispatch({ type: "raidVillage", villageId: vid, units: raidDraft });
+      if (r.ok) {
+        showToast?.(`⚔️ Troops marching to raid! Arrives in ${r.travelSec}s.`);
+        close();
+      } else {
+        showToast?.(r.error);
       }
       return;
     }
@@ -1443,6 +1645,9 @@ export function createSenateUI(store, { onClose, showToast } = {}) {
     openAcademy,
     openTemple,
     openVillage,
+    openQuestList,
+    openRaidResult,
+    setGuideSelector,
     openAiCity,
     openMarket,
     openSocial,

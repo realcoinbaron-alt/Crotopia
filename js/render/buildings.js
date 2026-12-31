@@ -799,16 +799,16 @@ export function createBuildingsManager(scene) {
     if (harbor) {
       const boat = harbor.getObjectByName("harborBoat");
       if (boat) {
-        boat.position.y = 0.08 + Math.sin(elapsedSec * 2.35) * 0.22;
-        boat.rotation.z = Math.sin(elapsedSec * 1.9) * 0.11;
-        boat.rotation.x = Math.cos(elapsedSec * 2.2) * 0.07;
+        boat.position.y = 0.06 + Math.sin(elapsedSec * 1.18) * 0.14;
+        boat.rotation.z = Math.sin(elapsedSec * 0.95) * 0.07;
+        boat.rotation.x = Math.cos(elapsedSec * 1.1) * 0.04;
       }
     }
     for (const ship of fleetGroup.children) {
       const ph = ship.userData.phase || 0;
-      ship.position.y = 0.08 + Math.sin(elapsedSec * 2.35 + ph) * 0.22;
-      ship.rotation.z = Math.sin(elapsedSec * 1.9 + ph) * 0.12;
-      ship.rotation.x = Math.cos(elapsedSec * 2.1 + ph) * 0.08;
+      ship.position.y = 0.06 + Math.sin(elapsedSec * 1.18 + ph) * 0.14;
+      ship.rotation.z = Math.sin(elapsedSec * 0.95 + ph) * 0.07;
+      ship.rotation.x = Math.cos(elapsedSec * 1.05 + ph) * 0.05;
     }
     if (selectionRing.visible) {
       const s = 1 + Math.sin(elapsedSec * 4.0) * 0.045;

@@ -790,3 +790,68 @@ html, body {
   overflow-x: hidden;
   word-break: break-word;
 }
+
+/* Cloud/Fog View Transition Overlay */
+.view-fog-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 45;
+  pointer-events: none;
+  opacity: 0;
+  background: radial-gradient(circle at 50% 50%, rgba(235, 245, 252, 0.96), rgba(206, 229, 245, 0.98));
+  transition: opacity 0.45s ease-in-out;
+  overflow: hidden;
+}
+
+.view-fog-overlay.active {
+  opacity: 1;
+}
+
+.fog-cloud {
+  position: absolute;
+  border-radius: 50%;
+  background: radial-gradient(circle, rgba(255, 255, 255, 0.95) 0%, rgba(232, 244, 252, 0.7) 55%, transparent 75%);
+  filter: blur(18px);
+  transition: transform 0.95s ease-in-out;
+}
+
+.fog-cloud-1 { width: 120vw; height: 65vh; top: -15vh; left: -25vw; transform: translateX(-18vw) scale(0.95); }
+.fog-cloud-2 { width: 130vw; height: 70vh; bottom: -18vh; right: -25vw; transform: translateX(18vw) scale(0.95); }
+.fog-cloud-3 { width: 110vw; height: 60vh; top: 20vh; left: -5vw; transform: scale(0.85); }
+
+.view-fog-overlay.active .fog-cloud-1 { transform: translateX(10vw) scale(1.15); }
+.view-fog-overlay.active .fog-cloud-2 { transform: translateX(-10vw) scale(1.15); }
+.view-fog-overlay.active .fog-cloud-3 { transform: scale(1.2); }
+
+/* Guided Learning Button Pulse */
+.guide-pulse {
+  position: relative;
+  box-shadow: 0 0 0 3px #f7cf52, 0 0 18px rgba(247, 207, 82, 0.95) !important;
+  animation: guidePulseAnim 0.95s infinite ease-in-out;
+}
+
+@keyframes guidePulseAnim {
+  0%, 100% { transform: scale(1); box-shadow: 0 0 0 3px #f7cf52, 0 0 12px rgba(247, 207, 82, 0.8); }
+  50% { transform: scale(1.04); box-shadow: 0 0 0 6px #ffe380, 0 0 24px rgba(247, 207, 82, 1); }
+}
+
+.quest-actions-row {
+  display: flex;
+  gap: 6px;
+  margin-top: 7px;
+}
+
+.btn-quest-mini {
+  flex: 1;
+  min-height: 44px;
+  padding: 6px 10px;
+  border-radius: 9px;
+  border: 1px solid var(--border-gold);
+  background: rgba(255, 255, 255, 0.12);
+  color: var(--text-light);
+  font-size: 12px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.btn-quest-mini:active { transform: scale(0.97); }

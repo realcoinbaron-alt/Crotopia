@@ -7,7 +7,7 @@ import * as THREE from "three";
  * - 2-finger twist / right-mouse drag (or Shift+drag): smooth yaw/pitch rotation
  * - Clean tap vs. drag detection for building selection
  */
-export function createCameraController(camera, domElement, { onTap } = {}) {
+export function createCameraController(camera, domElement, { onTap, onZoomOutThreshold, onZoomInThreshold } = {}) {
   const target = new THREE.Vector3(0, 1.4, 3.2);
   let yaw = 0.35;      // Radians around Y axis
   let pitch = 0.72;    // Radians from horizontal (0.42..1.25)
@@ -23,7 +23,9 @@ export function createCameraController(camera, domElement, { onTap } = {}) {
   const MIN_PITCH = 0.42;
   const MAX_PITCH = 1.26;
   const MIN_DIST = 15;
-  const MAX_DIST = 76;
+  const MAX_DIST = 78;
+  let glide = null; // { x, z, dist }
+  let lastZoomTriggerAt = 0;
   const PAN_LIMIT = 28;
   const DAMPING = 7.5;
   const TAP_SLOP_PX = 10;
@@ -80,8 +82,9 @@ export function createCameraController(camera, domElement, { onTap } = {}) {
     domElement.setPointerCapture?.(e.pointerId);
     pointers.set(e.pointerId, { x: e.clientX, y: e.clientY, button: e.button });
 
-    // Stop residual inertia immediately on touch
+    // Stop residual inertia & glide immediately on touch
     velX = velZ = velYaw = velPitch = velDist = 0;
+    glide = null;
 
     if (pointers.size === 1) {
       const isRotate = e.button === 2 || (e.button === 0 && e.shiftKey);
@@ -148,10 +151,19 @@ export function createCameraController(camera, domElement, { onTap } = {}) {
       const midX = (p1.x + p2.x) * 0.5;
       const midY = (p1.y + p2.y) * 0.5;
 
-      // Pinch zoom
+      // Pinch zoom (+ smooth view-switch threshold triggers)
       if (gesture.lastDist > 5) {
         const ratio = gesture.lastDist / Math.max(curDist, 5);
-        const nextDist = THREE.MathUtils.clamp(distance * ratio, MIN_DIST, MAX_DIST);
+        const rawNext = distance * ratio;
+        const nowMs = Date.now();
+        if (rawNext > MAX_DIST - 2 && ratio > 1.015 && nowMs - lastZoomTriggerAt > 1200) {
+          lastZoomTriggerAt = nowMs;
+          onZoomOutThreshold?.();
+        } else if (rawNext < MIN_DIST + 4 && ratio < 0.985 && nowMs - lastZoomTriggerAt > 1200) {
+          lastZoomTriggerAt = nowMs;
+          onZoomInThreshold?.();
+        }
+        const nextDist = THREE.MathUtils.clamp(rawNext, MIN_DIST, MAX_DIST);
         velDist = (nextDist - distance) * 14;
         distance = nextDist;
       }
@@ -195,8 +207,19 @@ export function createCameraController(camera, domElement, { onTap } = {}) {
 
   function onWheel(e) {
     e.preventDefault();
-    const factor = 1 + Math.sign(e.deltaY) * 0.1;
-    const nextDist = THREE.MathUtils.clamp(distance * factor, MIN_DIST, MAX_DIST);
+    glide = null;
+    const dir = Math.sign(e.deltaY);
+    const factor = 1 + dir * 0.11;
+    const rawNext = distance * factor;
+    const nowMs = Date.now();
+    if (dir > 0 && rawNext >= MAX_DIST - 1 && nowMs - lastZoomTriggerAt > 1200) {
+      lastZoomTriggerAt = nowMs;
+      onZoomOutThreshold?.();
+    } else if (dir < 0 && rawNext <= MIN_DIST + 3 && nowMs - lastZoomTriggerAt > 1200) {
+      lastZoomTriggerAt = nowMs;
+      onZoomInThreshold?.();
+    }
+    const nextDist = THREE.MathUtils.clamp(rawNext, MIN_DIST, MAX_DIST);
     velDist = (nextDist - distance) * 10;
     distance = nextDist;
     clampState();
@@ -214,7 +237,16 @@ export function createCameraController(camera, domElement, { onTap } = {}) {
   domElement.addEventListener("contextmenu", onContextMenu);
 
   function update(dt) {
-    if (pointers.size === 0) {
+    if (glide && pointers.size === 0) {
+      const k = 1 - Math.exp(-5.5 * dt);
+      target.x = THREE.MathUtils.lerp(target.x, glide.x, k);
+      target.z = THREE.MathUtils.lerp(target.z, glide.z, k);
+      if (typeof glide.dist === "number") {
+        distance = THREE.MathUtils.lerp(distance, glide.dist, k);
+      }
+      if (Math.hypot(target.x - glide.x, target.z - glide.z) < 0.2) glide = null;
+      clampState();
+    } else if (pointers.size === 0) {
       const decay = Math.exp(-DAMPING * dt);
       target.x += velX * dt;
       target.z += velZ * dt;
@@ -257,5 +289,20 @@ export function createCameraController(camera, domElement, { onTap } = {}) {
   // Set initial camera transform immediately
   update(0);
 
-  return { update, focusOn, dispose };
+  function glideTo(pos, dist = 34) {
+    if (!pos) return;
+    velX = velZ = velDist = 0;
+    glide = {
+      x: THREE.MathUtils.clamp(pos.x, -PAN_LIMIT, PAN_LIMIT),
+      z: THREE.MathUtils.clamp(pos.z, -PAN_LIMIT, PAN_LIMIT),
+      dist: THREE.MathUtils.clamp(dist, MIN_DIST, MAX_DIST),
+    };
+  }
+
+  function setDistance(d) {
+    distance = THREE.MathUtils.clamp(d, MIN_DIST, MAX_DIST);
+    velDist = 0;
+  }
+
+  return { update, focusOn, glideTo, setDistance, getDistance: () => distance, dispose };
 }

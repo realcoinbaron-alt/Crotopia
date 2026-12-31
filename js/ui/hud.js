@@ -20,7 +20,7 @@ function formatTimeLeft(ms) {
 /**
  * Manages the top resource HUD, active quest widget, build/recruit queue pill, army button, and toasts.
  */
-export function createHud(store, { onOpenSenate, onOpenBarracks, onOpenHarbor, onToggleMap, onOpenSocial, onOpenReports } = {}) {
+export function createHud(store, { onOpenSenate, onOpenBarracks, onOpenHarbor, onToggleMap, onOpenSocial, onOpenReports, onGuideQuest, onOpenQuestList } = {}) {
   const elWood = document.getElementById("res-wood");
   const elStone = document.getElementById("res-stone");
   const elSilver = document.getElementById("res-silver");
@@ -94,6 +94,10 @@ export function createHud(store, { onOpenSenate, onOpenBarracks, onOpenHarbor, o
                 : ""
             }
           </div>
+          <div class="quest-actions-row">
+            <button class="btn-quest-mini" data-guide-quest="${active.id}">🎯 Guide Me</button>
+            <button class="btn-quest-mini" data-open-quests="true">📋 Quests</button>
+          </div>
         `
         }
       </div>
@@ -111,6 +115,17 @@ export function createHud(store, { onOpenSenate, onOpenBarracks, onOpenHarbor, o
           `Quest claimed! +${res.reward.wood}🪵 +${res.reward.stone}🪨 +${res.reward.silver}🪙`
         );
       }
+      return;
+    }
+    const gBtn = e.target.closest("[data-guide-quest]");
+    if (gBtn) {
+      e.stopPropagation();
+      onGuideQuest?.(gBtn.getAttribute("data-guide-quest"));
+      return;
+    }
+    if (e.target.closest("[data-open-quests]")) {
+      e.stopPropagation();
+      onOpenQuestList?.();
       return;
     }
     if (e.target.closest("[data-role='quest-toggle']")) {
@@ -135,8 +150,7 @@ export function createHud(store, { onOpenSenate, onOpenBarracks, onOpenHarbor, o
     document.getElementById("game-root").appendChild(elMapFab);
   }
   elMapFab.addEventListener("click", () => {
-    const mode = onToggleMap?.();
-    elMapFab.textContent = mode === "map" ? "🏝️ City" : "🗺️ World";
+    onToggleMap?.();
   });
 
   let elSocialFab = document.getElementById("social-fab");

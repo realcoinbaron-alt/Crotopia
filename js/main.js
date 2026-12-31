@@ -5,6 +5,8 @@ import { createIslandScene } from "./render/island.js";
 import { createBuildingsManager } from "./render/buildings.js";
 import { createNPCsManager } from "./render/npcs.js";
 import { createWorldMapScene } from "./render/worldmap.js";
+import { createHomeVillagesManager } from "./render/villages.js";
+import { QUEST_DEFS } from "./game/quests.js";
 import { createCameraController } from "./controls/camera.js";
 import { createHud } from "./ui/hud.js";
 import { createSenateUI } from "./ui/senate.js";
@@ -45,8 +47,12 @@ function boot() {
   const island = createIslandScene(scene);
   const buildings = createBuildingsManager(scene);
   const npcs = createNPCsManager(scene);
+  const homeVillages = createHomeVillagesManager(scene);
   const worldMap = createWorldMapScene();
+  const fogOverlay = document.getElementById("view-fog-overlay");
   let viewMode = "city"; // 'city' | 'map'
+  let transitioning = false;
+  let activeGuide = null;
 
   // 5. UI (menu hidden by default; opens on building tap) & optional multiplayer net client
   let senateUI = null;
@@ -64,13 +70,15 @@ function boot() {
       senateUI.openHarbor("ships");
     },
     onToggleMap: () => {
-      senateUI.close();
-      viewMode = viewMode === "city" ? "map" : "city";
-      worldMap.sync(store.getState());
-      return viewMode;
+      transitionView(viewMode === "city" ? "map" : "city");
     },
     onOpenSocial: () => senateUI.openSocial("alliance"),
-    onOpenReports: () => senateUI.openReports(),
+    onOpenReports: () => {
+      clearGuide();
+      senateUI.openReports();
+    },
+    onGuideQuest: (qid) => startQuestGuide(qid),
+    onOpenQuestList: () => senateUI.openQuestList(),
   });
 
   const net = createNetClient(store, {
@@ -85,9 +93,90 @@ function boot() {
     return localDispatch(action, now);
   };
 
+  function clearGuide() {
+    activeGuide = null;
+    homeVillages.setGuidePosition(null);
+    senateUI.setGuideSelector(null);
+    document.querySelectorAll(".guide-pulse").forEach((el) => el.classList.remove("guide-pulse"));
+  }
+
+  function transitionView(nextMode, onComplete) {
+    if (transitioning || nextMode === viewMode) {
+      onComplete?.();
+      return;
+    }
+    transitioning = true;
+    senateUI.close();
+    if (fogOverlay) fogOverlay.classList.add("active");
+    // Pull out or dive in gently during the cloud swell
+    cameraCtrl.glideTo({ x: 0, z: 0 }, nextMode === "map" ? 76 : 24);
+
+    setTimeout(() => {
+      viewMode = nextMode;
+      worldMap.sync(store.getState());
+      const btn = document.getElementById("map-fab");
+      if (btn) btn.textContent = viewMode === "map" ? "🏝️ City" : "🗺️ World";
+      // Land at matching zoom on the new scene
+      cameraCtrl.setDistance(viewMode === "map" ? 56 : (window.innerHeight > window.innerWidth ? 56 : 49));
+      cameraCtrl.focusOn({ x: 0, z: viewMode === "map" ? 2 : 3.2 });
+      onComplete?.();
+      setTimeout(() => {
+        if (fogOverlay) fogOverlay.classList.remove("active");
+        transitioning = false;
+      }, 120);
+    }, 460);
+  }
+
+  function startQuestGuide(questId) {
+    clearGuide();
+    const q = QUEST_DEFS.find((x) => x.id === questId);
+    if (!q || !q.guide) return;
+    activeGuide = q.guide;
+
+    const applyGuide = () => {
+      const { target, button } = q.guide;
+      senateUI.setGuideSelector(button);
+      if (target.startsWith("building:")) {
+        const bId = target.slice("building:".length);
+        const pos = buildings.getBuildingPosition(bId);
+        if (pos) {
+          cameraCtrl.glideTo(pos, 34);
+          homeVillages.setGuidePosition(pos);
+          hud.showToast(`🎯 Tap the highlighted ${BUILDING_DEFS[bId]?.name || bId}!`);
+        }
+      } else if (target.startsWith("village:")) {
+        const vId = target.slice("village:".length);
+        const pos = homeVillages.getVillagePosition(vId);
+        if (pos) {
+          cameraCtrl.glideTo(pos, 34);
+          homeVillages.setGuidePosition(pos);
+          hud.showToast("🎯 Tap the highlighted Farming Village!");
+        }
+      } else if (target.startsWith("ui:")) {
+        const el = document.querySelector(target.slice(3));
+        if (el) el.classList.add("guide-pulse");
+        hud.showToast("🎯 Tap the glowing button!");
+      } else if (target.startsWith("ai:")) {
+        const aiId = target.slice(3);
+        const ai = store.getState().world?.aiCities?.[aiId];
+        if (ai) {
+          cameraCtrl.glideTo({ x: ai.x, z: ai.z }, 36);
+          hud.showToast(`🎯 Tap ${ai.name} on the World Map!`);
+        }
+      }
+    };
+
+    if (q.guide.view !== viewMode) {
+      transitionView(q.guide.view, applyGuide);
+    } else {
+      applyGuide();
+    }
+  }
+
   senateUI = createSenateUI(store, {
     onClose: () => buildings.setSelected(null),
     showToast: hud.showToast,
+    onGuideQuest: (qid) => startQuestGuide(qid),
   });
 
   // 6. Raycasting for building tap selection
@@ -118,11 +207,20 @@ function boot() {
       }
       return;
     }
+    // Check home-island Farming Villages first, then buildings
+    const vHits = raycaster.intersectObjects(homeVillages.getInteractiveMeshes(), false);
+    if (vHits.length > 0 && vHits[0].object.userData.villageId) {
+      audio.playTap();
+      homeVillages.setGuidePosition(null);
+      senateUI.openVillage(vHits[0].object.userData.villageId, "main");
+      return;
+    }
     const hits = raycaster.intersectObjects(buildings.getInteractiveMeshes(), false);
     if (hits.length > 0) {
       const buildingId = hits[0].object.userData.buildingId;
       if (buildingId) {
         audio.playTap();
+        homeVillages.setGuidePosition(null);
         buildings.setSelected(buildingId);
         senateUI.openBuilding(buildingId);
       }
@@ -134,12 +232,19 @@ function boot() {
   // 7. Mobile-first touch & mouse camera controls
   const cameraCtrl = createCameraController(camera, canvas, {
     onTap: handleCanvasTap,
+    onZoomOutThreshold: () => {
+      if (viewMode === "city") transitionView("map");
+    },
+    onZoomInThreshold: () => {
+      if (viewMode === "map") transitionView("city");
+    },
   });
 
   // Sync initial visuals & HUD from state
   const initialState = store.getState();
   buildings.sync(initialState);
   npcs.sync(initialState);
+  homeVillages.sync(initialState);
   worldMap.sync(initialState);
   hud.render(initialState);
 
@@ -147,7 +252,9 @@ function boot() {
   store.subscribe((state, event) => {
     buildings.sync(state);
     npcs.sync(state);
+    homeVillages.sync(state);
     worldMap.sync(state);
+    if (event.type === "action" && activeGuide) clearGuide();
     if (event.type === "milestone") {
       for (const done of event.completedBuilds || []) {
         audio.playBuild();
@@ -164,6 +271,9 @@ function boot() {
       }
       for (const rep of event.newReports || []) {
         hud.showToast(`📜 Battle Report: ${rep.attackerWon ? "Victory" : "Defeat"} vs ${rep.defenderName}`);
+        if (rep.isVillageRaid && !senateUI.isOpen()) {
+          senateUI.openRaidResult(rep);
+        }
       }
       if (event.questUnlocked) {
         audio.playFanfare();
@@ -215,6 +325,9 @@ function boot() {
       viewMode = m;
       worldMap.sync(store.getState());
     },
+    transitionView: (m) => transitionView(m),
+    startQuestGuide: (qid) => startQuestGuide(qid),
+    openQuestList: () => senateUI.openQuestList(),
     openVillage: (id) => senateUI.openVillage(id),
     openAiCity: (id) => senateUI.openAiCity(id),
     openReports: () => senateUI.openReports(),
@@ -257,6 +370,7 @@ function boot() {
     island.update(elapsed);
     buildings.update(elapsed);
     npcs.update(dt);
+    homeVillages.update(elapsed, Date.now());
 
     const now = Date.now();
     if (now - lastUiRefresh >= 250) {

@@ -23,6 +23,17 @@ export const ISLAND_DEFS = [
   { id: "isl_lemnos", name: "Lemnos", x: -42, z: -22, radius: 6.7, peak: 2.6, seed: 191 },
   { id: "isl_ikaria", name: "Ikaria", x: 26, z: -32, radius: 6.2, peak: 3.1, seed: 211 },
   { id: "isl_karpathos", name: "Karpathos", x: -40, z: 18, radius: 6.3, peak: 2.9, seed: 223 },
+  // Dense inner & mid-Aegean islets so default zoom always frames a rich archipelago
+  { id: "isl_rineia", name: "Rineia", x: -10, z: 12, radius: 5.2, peak: 2.2, seed: 233 },
+  { id: "isl_antiparos", name: "Antiparos", x: -13, z: 22, radius: 5.0, peak: 2.1, seed: 241 },
+  { id: "isl_ios", name: "Ios", x: 10, z: 22, radius: 6.1, peak: 2.7, seed: 251 },
+  { id: "isl_amorgos", name: "Amorgos", x: 24, z: 20, radius: 5.9, peak: 2.9, seed: 257 },
+  { id: "isl_serifos", name: "Serifos", x: -24, z: -4, radius: 5.4, peak: 2.5, seed: 263 },
+  { id: "isl_sifnos", name: "Sifnos", x: -32, z: 12, radius: 5.6, peak: 2.4, seed: 269 },
+  { id: "isl_kea", name: "Kea", x: -22, z: -28, radius: 5.5, peak: 2.5, seed: 271 },
+  { id: "isl_patmos", name: "Patmos", x: 26, z: -8, radius: 5.3, peak: 2.4, seed: 277 },
+  { id: "isl_leros", name: "Leros", x: 35, z: -1, radius: 5.4, peak: 2.5, seed: 281 },
+  { id: "isl_folegandros", name: "Folegandros", x: 3, z: 14, radius: 4.8, peak: 2.1, seed: 283 },
 ];
 
 export const REEF_DEFS = [

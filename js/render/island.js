@@ -355,13 +355,13 @@ function createSeaMesh() {
         col = mix(col, uFoamColor, whitecap * 0.42);
 
         // Prominent double surf foam lines rolling inward, washing up the beach & retreating
-        float shoreZone = 1.0 - smoothstep(0.0, 2.6, depth);
+        float shoreZone = 1.0 - smoothstep(0.0, 2.3, depth);
         float wobble = sin(vWorldPos.x * 0.35 + vWorldPos.z * 0.28 + uTime * 0.9) * 0.9;
         float surfBand1 = sin(depth * 5.2 + uTime * 2.8 + wobble);
         float surfBand2 = sin(depth * 8.5 + uTime * 3.4 - wobble * 0.6);
-        float surfLine = smoothstep(0.45, 0.85, surfBand1 * 0.7 + surfBand2 * 0.35) * shoreZone;
-        float beachEdge = smoothstep(0.55, 0.04, depth);
-        float foam = clamp(max(surfLine * 0.92, beachEdge * 0.96), 0.0, 1.0);
+        float surfLine = smoothstep(0.50, 0.88, surfBand1 * 0.7 + surfBand2 * 0.35) * shoreZone;
+        float beachEdge = smoothstep(0.48, 0.05, depth);
+        float foam = clamp(max(surfLine * 0.78, beachEdge * 0.84), 0.0, 1.0);
         col = mix(col, uFoamColor, foam);
 
         // Distance fog
@@ -664,7 +664,7 @@ function createLivingCoastEffects(scene) {
   return {
     update(elapsedSec) {
       for (const sp of splashes) {
-        const cyc = (elapsedSec * 1.15 + sp.phase) % 2.4;
+        const cyc = (elapsedSec * 0.55 + sp.phase) % 2.4;
         const active = cyc < 1.1;
         sp.cluster.visible = active;
         if (active) {
@@ -754,7 +754,7 @@ export function createIslandScene(scene) {
     terrain,
     seaMesh: sea.mesh,
     update(elapsedSec) {
-      sea.material.uniforms.uTime.value = elapsedSec;
+      sea.material.uniforms.uTime.value = elapsedSec * 0.5;
       livingCoast.update(elapsedSec);
       // Gentle 4-minute day/night cycle starting at bright midday (phase = 0.25)
       const cycle = ((elapsedSec / 240) + 0.25) % 1;

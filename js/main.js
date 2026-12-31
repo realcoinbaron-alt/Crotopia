@@ -7,6 +7,7 @@ import { createBuildingsManager } from "./render/buildings.js";
 import { createNPCsManager } from "./render/npcs.js";
 import { createWorldMapScene } from "./render/worldmap.js";
 import { createHomeVillagesManager } from "./render/villages.js";
+import { createRoofIcons } from "./render/roof-icons.js";
 import { QUEST_DEFS } from "./game/quests.js";
 import { createCameraController } from "./controls/camera.js";
 import { createHud } from "./ui/hud.js";
@@ -56,7 +57,10 @@ function boot() {
   const island = createIslandScene(scene);
   const buildings = createBuildingsManager(scene);
   const npcs = createNPCsManager(scene);
-  const homeVillages = createHomeVillagesManager(scene);
+  const homeVillages = createHomeVillagesManager(scene, buildings.getRoofIcons());
+  const roofProviders = [buildings.getRoofIcons, homeVillages.getRoofIcons];
+  const roofIcons = createRoofIcons(scene, camera, () => roofProviders);
+
   const worldMap = createWorldMapScene();
   const fogOverlay = document.getElementById("view-fog-overlay");
   let viewMode = "city"; // 'city' | 'map'
@@ -229,6 +233,19 @@ function boot() {
       }
       return;
     }
+    // The camera-facing emblem is the topmost visual target.
+    const emblem = roofIcons.pick(clientX - rect.left, clientY - rect.top);
+    if (emblem) {
+      audio.playTap();
+      homeVillages.setGuidePosition(null);
+      if (emblem.kind === "village") {
+        senateUI.openVillage(emblem.id, "main");
+      } else {
+        buildings.setSelected(emblem.id);
+        senateUI.openBuilding(emblem.id);
+      }
+      return;
+    }
     // Check home-island Farming Villages first, then buildings
     const vHits = raycaster.intersectObjects(homeVillages.getInteractiveMeshes(), false);
     if (vHits.length > 0 && vHits[0].object.userData.villageId) {
@@ -391,6 +408,8 @@ function boot() {
     openRankings: (tab) => senateUI.openRankings(tab),
     openWonders: (id) => senateUI.openWonders(id),
     worldMapScene: worldMap.scene,
+    roofIcons, camera,
+    cameraCtrl,
     openVillage: (id, sub) => senateUI.openVillage(id, sub),
     openIsland: (id) => senateUI.openIsland(id),
     openColonySpot: (id) => senateUI.openColonySpot(id),
@@ -460,6 +479,7 @@ function boot() {
       worldMap.update(elapsed, camera, store.getState());
       renderer.render(worldMap.scene, camera);
     } else {
+      roofIcons.update(elapsed, cameraCtrl.getDistance(), window.innerWidth, window.innerHeight);
       renderer.render(scene, camera);
     }
   }

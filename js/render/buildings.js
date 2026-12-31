@@ -1,6 +1,7 @@
 import * as THREE from "three";
 import { BUILDING_LOCATIONS, getIslandHeight } from "./island.js";
 import { getActiveCity } from "../game/state.js";
+import { roofAnchor } from "./roof-icons.js";
 
 // Shared Greek architectural materials
 const MAT = {
@@ -679,6 +680,7 @@ export function createBuildingsManager(scene) {
   scene.add(root);
 
   const slots = {};
+  const buildingRoofIcons = [];
   const interactiveMeshes = [];
   const fleetGroup = new THREE.Group();
   fleetGroup.name = "harborFleet";
@@ -742,9 +744,22 @@ export function createBuildingsManager(scene) {
       }
       if (isUpgrading) {
         slot.scaffold = createScaffolding();
+        slot.scaffold.traverse((obj) => { obj.userData.roofScaffold = true; });
         slot.container.add(slot.scaffold);
       }
       slot.isUpgrading = isUpgrading;
+    }
+
+    if (!slot.roof || slot.roof.level !== level || slot.roof.upgrading !== isUpgrading) {
+      if (!slot.roof) {
+        slot.roof = { id, icon: id, kind: "building", container: slot.container, position: new THREE.Vector3() };
+        buildingRoofIcons.push(slot.roof);
+      }
+      roofAnchor(slot.container, [slot.meshGroup, slot.scaffold], slot.roof.position);
+      slot.roof.position.y += 0.2;
+      slot.roof.empty = level === 0;
+      slot.roof.level = level;
+      slot.roof.upgrading = isUpgrading;
     }
   }
 
@@ -821,6 +836,7 @@ export function createBuildingsManager(scene) {
     setSelected,
     update,
     getInteractiveMeshes: () => interactiveMeshes,
+    getRoofIcons: () => buildingRoofIcons,
     getBuildingPosition: (id) => slots[id]?.container.position ?? null,
   };
 }

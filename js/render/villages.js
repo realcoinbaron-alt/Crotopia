@@ -1,6 +1,7 @@
 import * as THREE from "three";
 import { BUILDING_LOCATIONS, getIslandHeight } from "./island.js";
 import { getActiveCity } from "../game/state.js";
+import { roofAnchor } from "./roof-icons.js";
 
 const MAT = {
   wall: new THREE.MeshStandardMaterial({ color: 0xf1e6cf, roughness: 0.88 }),
@@ -141,7 +142,7 @@ function createMarchingSquad() {
  * Renders home-island Farming Villages, visible marching village-raid troops,
  * and the 3D Guided Learning bouncing arrow + pulsing ring!
  */
-export function createHomeVillagesManager(scene) {
+export function createHomeVillagesManager(scene, buildingGuideEntries = []) {
   const root = new THREE.Group();
   root.name = "homeVillages";
   const marchGroup = new THREE.Group();
@@ -149,6 +150,7 @@ export function createHomeVillagesManager(scene) {
   scene.add(root, marchGroup);
 
   const slots = new Map(); // villageId -> { group, hit, villager, sign, pos, lastMood }
+  const villageRoofIcons = [];
   const interactiveMeshes = [];
   const marchMeshes = new Map(); // mv.id -> { squad, startPos, endPos, mv }
   let lastCityIsland = "";
@@ -177,6 +179,7 @@ export function createHomeVillagesManager(scene) {
       lastCityIsland = city.islandId;
       while (root.children.length > 0) root.remove(root.children[0]);
       slots.clear();
+      villageRoofIcons.length = 0;
       interactiveMeshes.length = 0;
     }
 
@@ -191,6 +194,14 @@ export function createHomeVillagesManager(scene) {
         interactiveMeshes.push(built.hit);
         slot = { ...built, pos: new THREE.Vector3(spot.x, y, spot.z), lastMood: Math.round(v.mood) };
         slots.set(v.id, slot);
+        villageRoofIcons.push({
+          id: v.id,
+          icon: "village",
+          kind: "village",
+          container: built.group,
+          position: roofAnchor(built.group, [built.group]),
+          empty: false,
+        });
       } else if (Math.abs(slot.lastMood - Math.round(v.mood)) >= 2) {
         slot.group.remove(slot.sign);
         const newSign = createVillageSignSprite(v.name, v.mood);
@@ -258,11 +269,25 @@ export function createHomeVillagesManager(scene) {
       squad.rotation.y = Math.atan2(dx, dz);
     }
 
+    // Keep the quest arrow above the recognizable building emblem.
+    let guideOffset = 0;
+    if (guideGroup.visible) {
+      for (let listIndex = 0; listIndex < 2; listIndex++) {
+        const list = listIndex === 0 ? buildingGuideEntries : villageRoofIcons;
+        for (const entry of list) {
+          if (entry.center && entry.iconHeight &&
+              Math.hypot(entry.container.position.x - guideGroup.position.x,
+                         entry.container.position.z - guideGroup.position.z) < 0.5) {
+            guideOffset = Math.max(guideOffset, entry.center.y + entry.iconHeight * 0.5 - guideGroup.position.y - 3.4);
+          }
+        }
+      }
+    }
     // Animate bouncing 3D guide arrow + pulsing gold ring
     if (guideGroup.visible) {
       const bounce = Math.sin(elapsedSec * 5.2) * 0.55;
-      arrowCone.position.y = 4.9 + bounce;
-      arrowStem.position.y = 6.0 + bounce;
+      arrowCone.position.y = 4.9 + bounce + guideOffset;
+      arrowStem.position.y = 6.0 + bounce + guideOffset;
       arrowCone.rotation.y = elapsedSec * 1.8;
       const rs = 1 + Math.sin(elapsedSec * 4.5) * 0.14;
       guideRing.scale.set(rs, rs, 1);
@@ -274,6 +299,7 @@ export function createHomeVillagesManager(scene) {
     update,
     setGuidePosition,
     getInteractiveMeshes: () => interactiveMeshes,
+    getRoofIcons: () => villageRoofIcons,
     getVillagePosition: (id) => slots.get(id)?.pos ?? null,
   };
 }

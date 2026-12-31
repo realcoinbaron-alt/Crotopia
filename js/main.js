@@ -1,6 +1,6 @@
 import * as THREE from "three";
 import { createGameStore } from "./game/state.js";
-import { BUILDING_DEFS, UNIT_DEFS } from "./game/production.js";
+import { BUILDING_DEFS, RESEARCH_DEFS, UNIT_DEFS } from "./game/production.js";
 import { createIslandScene } from "./render/island.js";
 import { createBuildingsManager } from "./render/buildings.js";
 import { createNPCsManager } from "./render/npcs.js";
@@ -106,6 +106,10 @@ function boot() {
         const def = BUILDING_DEFS[done.buildingId];
         hud.showToast(`${def.icon} ${def.name} reached Level ${done.targetLevel}!`);
       }
+      for (const doneR of event.completedResearch || []) {
+        const rd = RESEARCH_DEFS[doneR.techId];
+        hud.showToast(`${rd.icon} Researched ${rd.name}!`);
+      }
       for (const trained of event.trainedUnits || []) {
         const uDef = UNIT_DEFS[trained.unitId];
         hud.showToast(`${uDef.icon} +${trained.count} ${uDef.name} joined your garrison!`);
@@ -146,6 +150,10 @@ function boot() {
     openHarbor: () => {
       buildings.setSelected("harbor");
       senateUI.openHarbor("ships");
+    },
+    openAcademy: () => {
+      buildings.setSelected("academy");
+      senateUI.openAcademy("tech");
     },
     closePopup: () => senateUI.close(),
   };

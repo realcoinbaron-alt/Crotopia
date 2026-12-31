@@ -5,6 +5,7 @@
 
 import { BUILDING_DEFS, BUILDING_ORDER } from "./data/buildings.js";
 import { UNIT_DEFS, createEmptyUnits } from "./data/units.js";
+import { RESEARCH_DEFS } from "./data/research.js";
 import {
   applyProduction,
   canAfford,
@@ -14,6 +15,7 @@ import {
   getPopulationStats,
   getRecruitCost,
   getRecruitTimeSec,
+  getResearchPoints,
   getShipTimeSec,
   getStorageCap,
   getUpgradeCost,
@@ -23,7 +25,7 @@ import { QUEST_DEFS, evaluateQuests } from "./quests.js";
 
 export const STORAGE_KEY = "crotopia_state";
 export const LEGACY_STORAGE_KEY = "grepolis_polis_state_v1";
-export const STATE_VERSION = 4;
+export const STATE_VERSION = 5;
 export const MAX_BUILD_QUEUE = 2;
 export const MAX_RECRUIT_QUEUE = 4;
 
@@ -50,6 +52,8 @@ export function createCityState(id = "city_1", name = "Crotopia") {
     recruitQueue: [],
     navalQueue: [],
     caveSilver: 0,
+    researched: {},
+    researchQueue: [],
   };
 }
 
@@ -139,6 +143,8 @@ export function migrate(raw, now = Date.now()) {
     city.recruitQueue = Array.isArray(city.recruitQueue) ? city.recruitQueue : [];
     city.navalQueue = Array.isArray(city.navalQueue) ? city.navalQueue : [];
     city.caveSilver = Number(city.caveSilver) || 0;
+    city.researched = city.researched && typeof city.researched === "object" ? city.researched : {};
+    city.researchQueue = Array.isArray(city.researchQueue) ? city.researchQueue : [];
   }
 
   data.quests = data.quests || {};
@@ -201,9 +207,17 @@ export function tickState(state, now = Date.now()) {
 
   const completedBuilds = [];
   const trainedUnits = [];
+  const completedResearch = [];
 
   for (const city of Object.values(state.cities)) {
     applyProduction(city, dt);
+
+    // Process research queue
+    while (city.researchQueue.length > 0 && city.researchQueue[0].finishesAt <= now) {
+      const done = city.researchQueue.shift();
+      city.researched[done.techId] = true;
+      completedResearch.push({ cityId: city.id, ...done });
+    }
 
     // Process build queue
     while (city.buildQueue.length > 0 && city.buildQueue[0].finishesAt <= now) {
@@ -234,7 +248,7 @@ export function tickState(state, now = Date.now()) {
   }
 
   const questUnlocked = evaluateQuests(state);
-  return { completedBuilds, trainedUnits, questUnlocked };
+  return { completedBuilds, trainedUnits, completedResearch, questUnlocked };
 }
 
 /**
@@ -490,6 +504,43 @@ export function applyAction(state, action, now = Date.now()) {
     return { ok: true, stored, total: city.caveSilver };
   }
 
+  if (action.type === "research") {
+    const techId = action.techId;
+    const def = RESEARCH_DEFS[techId];
+    if (!def) return { ok: false, error: "Unknown technology" };
+    if (city.researched[techId]) return { ok: false, error: "Already researched" };
+    if (city.researchQueue.some((q) => q.techId === techId)) {
+      return { ok: false, error: "Already in research queue" };
+    }
+    const acadLvl = city.buildings.academy?.level ?? 0;
+    if (acadLvl < def.minAcademy) {
+      return { ok: false, error: `Requires Academy Lv. ${def.minAcademy}` };
+    }
+    if (city.researchQueue.length >= 2) {
+      return { ok: false, error: "Research queue full (max 2)" };
+    }
+    const rp = getResearchPoints(city);
+    if (rp.free < def.rpCost) {
+      return { ok: false, error: `Need ${def.rpCost} RP (upgrade Academy)` };
+    }
+    if (!canAfford(city.resources, def.cost)) {
+      return { ok: false, error: "Not enough resources" };
+    }
+    city.resources.wood -= def.cost.wood;
+    city.resources.stone -= def.cost.stone;
+    city.resources.silver -= def.cost.silver;
+
+    const lastFinish =
+      city.researchQueue.length > 0
+        ? city.researchQueue[city.researchQueue.length - 1].finishesAt
+        : now;
+    const startedAt = Math.max(now, lastFinish);
+    const finishesAt = startedAt + def.durationSec * 1000;
+    const entry = { techId, startedAt, finishesAt, durationSec: def.durationSec };
+    city.researchQueue.push(entry);
+    return { ok: true, entry };
+  }
+
   if (action.type === "claimQuest") {
     const def = QUEST_DEFS.find((q) => q.id === action.questId);
     if (!def) return { ok: false, error: "Unknown quest" };
@@ -536,7 +587,7 @@ export function createGameStore(initialState = loadState()) {
 
   function tick(now = Date.now()) {
     const res = tickState(state, now);
-    if (res.completedBuilds.length > 0 || res.trainedUnits.length > 0 || res.questUnlocked) {
+    if (res.completedBuilds.length > 0 || res.trainedUnits.length > 0 || res.completedResearch.length > 0 || res.questUnlocked) {
       persist(true, now);
       emit({ type: "milestone", ...res });
     } else {

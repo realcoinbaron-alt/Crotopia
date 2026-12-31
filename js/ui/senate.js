@@ -3,6 +3,8 @@ import {
   BUILDING_ORDER,
   LAND_UNIT_ORDER,
   NAVAL_UNIT_ORDER,
+  RESEARCH_DEFS,
+  RESEARCH_ORDER,
   UNIT_DEFS,
   canAfford,
   checkBuildingRequirements,
@@ -11,6 +13,7 @@ import {
   getPopulationStats,
   getRecruitCost,
   getRecruitTimeSec,
+  getResearchPoints,
   getShipTimeSec,
   getTotalArmyCount,
   getUpgradeCost,
@@ -60,6 +63,10 @@ export function createSenateUI(store, { onClose, showToast } = {}) {
       openHarbor("ships");
       return;
     }
+    if (buildingId === "academy") {
+      openAcademy("tech");
+      return;
+    }
     activeMode = { kind: "building", buildingId };
     backdrop.classList.remove("hidden");
     render(store.getState());
@@ -73,6 +80,12 @@ export function createSenateUI(store, { onClose, showToast } = {}) {
 
   function openHarbor(tab = "ships") {
     activeMode = { kind: "harbor", tab };
+    backdrop.classList.remove("hidden");
+    render(store.getState());
+  }
+
+  function openAcademy(tab = "tech") {
+    activeMode = { kind: "academy", tab };
     backdrop.classList.remove("hidden");
     render(store.getState());
   }
@@ -459,6 +472,77 @@ export function createSenateUI(store, { onClose, showToast } = {}) {
     `;
   }
 
+  function renderAcademyView(city, tab, now) {
+    const curLvl = city.buildings.academy?.level ?? 0;
+    const rp = getResearchPoints(city);
+    const qHtml =
+      city.researchQueue.length > 0
+        ? `<div class="queue-section">
+            <div class="section-label">Active Research (${city.researchQueue.length}/2)</div>
+            ${city.researchQueue
+              .map((q, idx) => {
+                const d = RESEARCH_DEFS[q.techId];
+                const pct = idx === 0 ? Math.min(100, Math.round(((now - q.startedAt) / (q.durationSec * 1000)) * 100)) : 0;
+                return `<div class="queue-item">
+                  <div class="queue-item-top"><span>${d.icon} ${d.name}</span><span>${idx === 0 ? formatLeft(q.finishesAt - now) : "Queued"}</span></div>
+                  <div class="progress-track"><div class="progress-fill" style="width:${pct}%"></div></div>
+                </div>`;
+              })
+              .join("")}
+          </div>`
+        : "";
+
+    const techsHtml = RESEARCH_ORDER.map((id) => {
+      const t = RESEARCH_DEFS[id];
+      const done = Boolean(city.researched[id]);
+      const queued = city.researchQueue.some((q) => q.techId === id);
+      const unlocked = curLvl >= t.minAcademy;
+      const canDo = !done && !queued && unlocked && rp.free >= t.rpCost && canAfford(city.resources, t.cost) && city.researchQueue.length < 2;
+      return `
+        <div class="unit-card">
+          <div class="unit-card-top">
+            <div>
+              <div class="senate-row-name">${t.icon} ${t.name} <span class="senate-row-lvl">(${t.rpCost} RP)</span></div>
+              <div class="senate-row-effect">${t.description}</div>
+            </div>
+            <div>
+              ${
+                done
+                  ? `<span class="roster-chip">✅ Done</span>`
+                  : queued
+                  ? `<span class="roster-chip">⏳ Studying</span>`
+                  : !unlocked
+                  ? `<span class="badge-locked">Academy Lv.${t.minAcademy}</span>`
+                  : `<button class="btn-train" data-research="${id}" ${canDo ? "" : "disabled"}>Research</button>`
+              }
+            </div>
+          </div>
+          ${done ? "" : renderCostChips(city, t.cost, 999, t.durationSec)}
+        </div>
+      `;
+    }).join("");
+
+    card.innerHTML = `
+      <div class="popup-header">
+        <div class="popup-title-wrap">
+          <span class="popup-icon">📜</span>
+          <div>
+            <h2 class="popup-title">Academy &amp; Research</h2>
+            <div class="popup-subtitle">Level ${curLvl} · ${rp.free}/${rp.total} Research Points free</div>
+          </div>
+        </div>
+        <button class="btn-close" data-close="true" aria-label="Close">✕</button>
+      </div>
+      <div class="popup-body">
+        <div class="tab-bar">
+          <button class="tab-btn ${tab === "tech" ? "active" : ""}" data-academy-tab="tech">📜 Tech Tree</button>
+          <button class="tab-btn ${tab === "upgrade" ? "active" : ""}" data-academy-tab="upgrade">🔨 Upgrade Academy</button>
+        </div>
+        ${tab === "upgrade" ? renderBuildingBody(city, "academy", now) : `${qHtml}<div class="senate-list">${techsHtml}</div>`}
+      </div>
+    `;
+  }
+
   function renderSenateView(city, now) {
     const senateLvl = city.buildings.senate?.level ?? 1;
     const pop = getPopulationStats(city);
@@ -531,6 +615,8 @@ export function createSenateUI(store, { onClose, showToast } = {}) {
       renderBarracksView(city, activeMode.tab, now);
     } else if (activeMode.kind === "harbor") {
       renderHarborView(city, activeMode.tab, now);
+    } else if (activeMode.kind === "academy") {
+      renderAcademyView(city, activeMode.tab, now);
     } else {
       renderBuildingView(city, activeMode.buildingId, now);
     }
@@ -552,6 +638,24 @@ export function createSenateUI(store, { onClose, showToast } = {}) {
     const tabBtn = e.target.closest("[data-barracks-tab]");
     if (tabBtn) {
       openBarracks(tabBtn.getAttribute("data-barracks-tab"));
+      return;
+    }
+    const aTabBtn = e.target.closest("[data-academy-tab]");
+    if (aTabBtn) {
+      openAcademy(aTabBtn.getAttribute("data-academy-tab"));
+      return;
+    }
+    const resBtn = e.target.closest("[data-research]");
+    if (resBtn) {
+      const techId = resBtn.getAttribute("data-research");
+      const res = store.dispatch({ type: "research", techId });
+      if (res.ok) {
+        const d = RESEARCH_DEFS[techId];
+        showToast?.(`${d.icon} Researching ${d.name}!`);
+        render(store.getState());
+      } else {
+        showToast?.(res.error);
+      }
       return;
     }
     const hTabBtn = e.target.closest("[data-harbor-tab]");
@@ -651,6 +755,7 @@ export function createSenateUI(store, { onClose, showToast } = {}) {
     openBuilding,
     openBarracks,
     openHarbor,
+    openAcademy,
     openSenate,
     close,
     render,

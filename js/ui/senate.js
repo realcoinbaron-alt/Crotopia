@@ -116,6 +116,13 @@ export function createSenateUI(store, { onClose, showToast } = {}) {
     render(store.getState());
   }
 
+  function openReports() {
+    store.dispatch({ type: "markReportsRead" });
+    activeMode = { kind: "reports" };
+    backdrop.classList.remove("hidden");
+    render(store.getState());
+  }
+
   function openSenate() {
     activeMode = { kind: "senate" };
     backdrop.classList.remove("hidden");
@@ -713,8 +720,67 @@ export function createSenateUI(store, { onClose, showToast } = {}) {
           <div class="stat-box"><div class="stat-label">Est. Garrison</div><div class="stat-value">${Object.values(ai.units).reduce((a, b) => a + b, 0)} units</div></div>
         </div>
         <div id="ai-city-actions" class="popup-actions">
-          <button class="btn-secondary" data-close="true">Close Intel</button>
+          <button class="btn-primary" data-attack-all="${ai.id}">⚔️ Attack with Garrison</button>
+          <button class="btn-secondary" data-open-reports="true">📜 Reports</button>
         </div>
+      </div>
+    `;
+  }
+
+  function renderReportsView(state, now) {
+    const mvs = state.movements || [];
+    const reps = state.reports || [];
+    const mvHtml =
+      mvs.length === 0
+        ? ""
+        : `<div class="queue-section">
+            <div class="section-label">Active Movements (${mvs.length})</div>
+            ${mvs
+              .map((m) => {
+                const left = formatLeft((m.returning ? m.returnsAt : m.arrivesAt) - now);
+                return `<div class="queue-item-top">
+                  <span>${m.returning ? "↩️ Returning" : "⚔️ Marching"}: ${m.fromName} → ${m.toName}</span>
+                  <span>${left}</span>
+                </div>`;
+              })
+              .join("")}
+          </div>`;
+
+    const repHtml =
+      reps.length === 0
+        ? `<p class="building-desc">No battle reports yet. Open the World Map and attack an AI city!</p>`
+        : reps
+            .map(
+              (r) => `
+              <div class="unit-card">
+                <div class="unit-card-top">
+                  <div class="senate-row-name">${r.attackerWon ? "🏆 Victory" : "💀 Defeat"}: ${r.attackerName} vs ${r.defenderName}</div>
+                  <span class="senate-row-lvl">Luck ${r.luckPct >= 0 ? "+" : ""}${r.luckPct}%</span>
+                </div>
+                <div class="senate-row-effect">
+                  ${r.navalBlocked ? "Naval assault repelled at harbor. " : ""}
+                  ${r.wallDamaged ? `Wall damaged -${r.wallDamaged} lvls. ` : ""}
+                  Loot: 🪵${r.loot.wood} 🪨${r.loot.stone} 🪙${r.loot.silver}
+                </div>
+              </div>
+            `
+            )
+            .join("");
+
+    card.innerHTML = `
+      <div class="popup-header">
+        <div class="popup-title-wrap">
+          <span class="popup-icon">📜</span>
+          <div>
+            <h2 class="popup-title">Battle Reports &amp; Movements</h2>
+            <div class="popup-subtitle">${reps.length} reports · ${mvs.length} marching</div>
+          </div>
+        </div>
+        <button class="btn-close" data-close="true" aria-label="Close">✕</button>
+      </div>
+      <div class="popup-body">
+        ${mvHtml}
+        <div class="senate-list">${repHtml}</div>
       </div>
     `;
   }
@@ -799,6 +865,8 @@ export function createSenateUI(store, { onClose, showToast } = {}) {
       renderVillageView(state, activeMode.villageId, now);
     } else if (activeMode.kind === "aiCity") {
       renderAiCityView(state, activeMode.aiId);
+    } else if (activeMode.kind === "reports") {
+      renderReportsView(state, now);
     } else {
       renderBuildingView(city, activeMode.buildingId, now);
     }
@@ -820,6 +888,27 @@ export function createSenateUI(store, { onClose, showToast } = {}) {
     const tabBtn = e.target.closest("[data-barracks-tab]");
     if (tabBtn) {
       openBarracks(tabBtn.getAttribute("data-barracks-tab"));
+      return;
+    }
+    if (e.target.closest("[data-open-reports]")) {
+      openReports();
+      return;
+    }
+    const atkBtn = e.target.closest("[data-attack-all]");
+    if (atkBtn) {
+      const targetId = atkBtn.getAttribute("data-attack-all");
+      const city = getActiveCity(store.getState());
+      const units = {};
+      for (const [id, c] of Object.entries(city.units || {})) {
+        if (c > 0 && id !== "colony_ship") units[id] = c;
+      }
+      const res = store.dispatch({ type: "sendAttack", targetId, units });
+      if (res.ok) {
+        showToast?.(`⚔️ Army marching! Arrives in ${res.travelSec}s.`);
+        openReports();
+      } else {
+        showToast?.(res.error);
+      }
       return;
     }
     const vDem = e.target.closest("[data-village-demand]");
@@ -1005,6 +1094,7 @@ export function createSenateUI(store, { onClose, showToast } = {}) {
     openTemple,
     openVillage,
     openAiCity,
+    openReports,
     openSenate,
     close,
     render,

@@ -139,6 +139,9 @@ function boot() {
         const uDef = UNIT_DEFS[trained.unitId];
         hud.showToast(`${uDef.icon} +${trained.count} ${uDef.name} joined your garrison!`);
       }
+      for (const rep of event.newReports || []) {
+        hud.showToast(`📜 Battle Report: ${rep.attackerWon ? "Victory" : "Defeat"} vs ${rep.defenderName}`);
+      }
       if (event.questUnlocked) {
         hud.showToast("✨ Quest complete! Tap the quest card to claim.");
       }
@@ -190,6 +193,7 @@ function boot() {
     },
     openVillage: (id) => senateUI.openVillage(id),
     openAiCity: (id) => senateUI.openAiCity(id),
+    openReports: () => senateUI.openReports(),
     closePopup: () => senateUI.close(),
   };
 

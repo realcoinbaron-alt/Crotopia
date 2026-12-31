@@ -9,6 +9,7 @@ import { RESEARCH_DEFS } from "./data/research.js";
 import { GOD_DEFS, MYTH_UNIT_DEFS, findSpell } from "./data/gods.js";
 import { randomInt } from "./rng.js";
 import { createInitialWorld } from "./world.js";
+import { computeTravelSec, getLandUnitCount, getTransportCapacity, resolveBattle, tickAiCities } from "./combat.js";
 import {
   applyProduction,
   canAfford,
@@ -28,7 +29,7 @@ import { QUEST_DEFS, evaluateQuests } from "./quests.js";
 
 export const STORAGE_KEY = "crotopia_state";
 export const LEGACY_STORAGE_KEY = "grepolis_polis_state_v1";
-export const STATE_VERSION = 7;
+export const STATE_VERSION = 8;
 export const MAX_BUILD_QUEUE = 2;
 export const MAX_RECRUIT_QUEUE = 4;
 
@@ -85,6 +86,8 @@ export function createInitialState(now = Date.now(), seed = 133742) {
     lastTickAt: now,
     quests,
     world: createInitialWorld(now),
+    movements: [],
+    reports: [],
   };
 }
 
@@ -177,6 +180,8 @@ export function migrate(raw, now = Date.now()) {
       city.z = 1.2;
     }
   }
+  if (!Array.isArray(data.movements)) data.movements = [];
+  if (!Array.isArray(data.reports)) data.reports = [];
   data.version = STATE_VERSION;
   return data;
 }
@@ -231,6 +236,7 @@ export function tickState(state, now = Date.now()) {
   const completedBuilds = [];
   const trainedUnits = [];
   const completedResearch = [];
+  const newReports = [];
 
   for (const city of Object.values(state.cities)) {
     applyProduction(city, dt);
@@ -279,8 +285,79 @@ export function tickState(state, now = Date.now()) {
     }
   }
 
+  // Process timestamped troop movements (attacks, returns, AI raids)
+  const remainingMovements = [];
+  for (const mv of state.movements || []) {
+    if (!mv.returning && mv.arrivesAt <= now) {
+      if (mv.kind === "attack") {
+        const origin = state.cities[mv.fromCityId];
+        const target = state.world?.aiCities?.[mv.targetId];
+        if (origin && target) {
+          const rep = resolveBattle(state, {
+            attackerName: origin.name,
+            attackerCity: origin,
+            attackerUnits: mv.units,
+            defender: target,
+            defenderName: target.name,
+            isSea: mv.isSea,
+            now,
+          });
+          state.reports.unshift(rep);
+          if (state.reports.length > 30) state.reports.length = 30;
+          newReports.push(rep);
+
+          // Survivors march home with loot
+          const hasSurvivors = Object.values(rep.survivors).some((c) => c > 0);
+          if (hasSurvivors) {
+            const travelMs = Math.max(5000, mv.arrivesAt - mv.departedAt);
+            mv.returning = true;
+            mv.units = rep.survivors;
+            mv.loot = rep.loot;
+            mv.returnsAt = now + travelMs;
+            remainingMovements.push(mv);
+          }
+        }
+      } else if (mv.kind === "aiAttack") {
+        const defender = state.cities[mv.toCityId];
+        const ai = state.world?.aiCities?.[mv.fromAiId];
+        if (defender && ai) {
+          const rep = resolveBattle(state, {
+            attackerName: ai.name,
+            attackerCity: null,
+            attackerUnits: mv.units,
+            defender,
+            defenderName: defender.name,
+            isSea: mv.isSea,
+            now,
+          });
+          state.reports.unshift(rep);
+          if (state.reports.length > 30) state.reports.length = 30;
+          newReports.push(rep);
+        }
+      }
+    } else if (mv.returning && mv.returnsAt <= now) {
+      const origin = state.cities[mv.fromCityId];
+      if (origin) {
+        for (const [id, c] of Object.entries(mv.units || {})) {
+          if (c > 0) origin.units[id] = (origin.units[id] || 0) + c;
+        }
+        if (mv.loot) {
+          const cap = getStorageCap(origin);
+          origin.resources.wood = Math.min(cap, origin.resources.wood + (mv.loot.wood || 0));
+          origin.resources.stone = Math.min(cap, origin.resources.stone + (mv.loot.stone || 0));
+          origin.resources.silver = Math.min(cap, origin.resources.silver + (mv.loot.silver || 0));
+        }
+      }
+    } else {
+      remainingMovements.push(mv);
+    }
+  }
+  state.movements = remainingMovements;
+
+  tickAiCities(state, now);
+
   const questUnlocked = evaluateQuests(state);
-  return { completedBuilds, trainedUnits, completedResearch, questUnlocked };
+  return { completedBuilds, trainedUnits, completedResearch, newReports, questUnlocked };
 }
 
 /**
@@ -708,6 +785,55 @@ export function applyAction(state, action, now = Date.now()) {
     return { ok: true, give, receive, amount, received };
   }
 
+  if (action.type === "sendAttack") {
+    const target = state.world?.aiCities?.[action.targetId];
+    if (!target) return { ok: false, error: "Unknown target city" };
+    const sent = {};
+    let totalCount = 0;
+    for (const [id, rawC] of Object.entries(action.units || {})) {
+      const c = Math.floor(Number(rawC) || 0);
+      if (c <= 0) continue;
+      if ((city.units[id] || 0) < c) return { ok: false, error: `Not enough ${UNIT_DEFS[id]?.name || id}` };
+      sent[id] = c;
+      totalCount += c;
+    }
+    if (totalCount <= 0) return { ok: false, error: "Select at least 1 unit" };
+
+    const isSea = city.islandId !== target.islandId;
+    if (isSea) {
+      const landCount = getLandUnitCount(sent);
+      const cap = getTransportCapacity(sent);
+      if (landCount > cap) {
+        return { ok: false, error: `Sea attack needs Transport Boats (capacity ${cap} < ${landCount} troops)` };
+      }
+    }
+
+    for (const [id, c] of Object.entries(sent)) {
+      city.units[id] -= c;
+    }
+    const travelSec = computeTravelSec(city, target, sent);
+    const mv = {
+      id: `mv_${now}_${randomInt(state, 100, 999)}`,
+      kind: "attack",
+      fromCityId: city.id,
+      fromName: city.name,
+      targetId: target.id,
+      toName: target.name,
+      isSea,
+      units: sent,
+      departedAt: now,
+      arrivesAt: now + travelSec * 1000,
+      returning: false,
+    };
+    state.movements.push(mv);
+    return { ok: true, movement: mv, travelSec };
+  }
+
+  if (action.type === "markReportsRead") {
+    for (const r of state.reports || []) r.read = true;
+    return { ok: true };
+  }
+
   if (action.type === "claimQuest") {
     const def = QUEST_DEFS.find((q) => q.id === action.questId);
     if (!def) return { ok: false, error: "Unknown quest" };
@@ -754,7 +880,7 @@ export function createGameStore(initialState = loadState()) {
 
   function tick(now = Date.now()) {
     const res = tickState(state, now);
-    if (res.completedBuilds.length > 0 || res.trainedUnits.length > 0 || res.completedResearch.length > 0 || res.questUnlocked) {
+    if (res.completedBuilds.length > 0 || res.trainedUnits.length > 0 || res.completedResearch.length > 0 || res.newReports.length > 0 || res.questUnlocked) {
       persist(true, now);
       emit({ type: "milestone", ...res });
     } else {

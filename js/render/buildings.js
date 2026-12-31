@@ -194,6 +194,7 @@ function buildTimberCamp(level) {
   stump.castShadow = true;
   g.add(stump);
 
+  g.scale.setScalar(1 + Math.min(Math.max(0, level - 1), 8) * 0.035);
   if (level >= 2) {
     const awning = new THREE.Mesh(new THREE.BoxGeometry(2.2, 0.12, 1.4), MAT.terracotta);
     awning.position.set(1.5, 1.35, -0.4);
@@ -230,6 +231,7 @@ function buildQuarry(level) {
   hangingBlock.castShadow = true;
   g.add(mast, boom, hangingBlock);
 
+  g.scale.setScalar(1 + Math.min(Math.max(0, level - 1), 8) * 0.03);
   // Cut marble slabs
   for (let i = 0; i < 2 + Math.min(level, 3); i++) {
     const slab = new THREE.Mesh(new THREE.BoxGeometry(0.85, 0.48, 0.65), MAT.marble);
@@ -271,6 +273,7 @@ function buildFarm(level) {
     g.add(hay);
   }
 
+  g.scale.setScalar(1 + Math.min(Math.max(0, level - 1), 8) * 0.035);
   if (level >= 2) {
     // Stone water well
     const well = new THREE.Mesh(new THREE.CylinderGeometry(0.45, 0.48, 0.6, 8), MAT.stone);
@@ -333,6 +336,7 @@ function buildBarracks(level) {
     g.add(tower, banner);
   }
 
+  g.scale.setScalar(1 + Math.min(Math.max(0, level - 1), 8) * 0.035);
   // Bronze hoplite shields mounted on facade
   for (const sx of [-0.9, 0, 0.9]) {
     const shield = new THREE.Mesh(new THREE.CylinderGeometry(0.28, 0.28, 0.08, 12), MAT.bronze);
@@ -397,6 +401,7 @@ function buildHarbor(level) {
   boat.rotation.y = 0.25;
   g.add(boat);
 
+  g.scale.setScalar(1 + Math.min(Math.max(0, level - 1), 8) * 0.03);
   if (level >= 2) {
     // Small marble lighthouse beacon on pier tip
     const beacon = new THREE.Mesh(new THREE.CylinderGeometry(0.28, 0.36, 1.4, 8), MAT.marble);
@@ -410,22 +415,80 @@ function buildHarbor(level) {
 }
 
 
-function buildFoundation(w = 3.6, d = 3.0) {
+
+function createPlotSignSprite(label) {
+  const canvas = document.createElement("canvas");
+  canvas.width = 256;
+  canvas.height = 72;
+  const ctx = canvas.getContext("2d");
+  // Navy & gold Greek plaque
+  ctx.fillStyle = "rgba(16, 35, 58, 0.9)";
+  ctx.strokeStyle = "#d4a64a";
+  ctx.lineWidth = 4;
+  ctx.beginPath();
+  ctx.roundRect(6, 6, 244, 60, 16);
+  ctx.fill();
+  ctx.stroke();
+
+  ctx.fillStyle = "#f8f2e4";
+  ctx.font = "bold 24px -apple-system, BlinkMacSystemFont, Segoe UI, sans-serif";
+  ctx.textAlign = "center";
+  ctx.textBaseline = "middle";
+  ctx.fillText(label, 128, 37);
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.needsUpdate = true;
+  const mat = new THREE.SpriteMaterial({ map: tex, transparent: true, depthTest: false });
+  const sprite = new THREE.Sprite(mat);
+  sprite.scale.set(3.4, 0.95, 1);
+  return sprite;
+}
+
+function buildFoundation(w = 3.6, d = 3.0, label = "Build Site") {
   const g = new THREE.Group();
-  const base = new THREE.Mesh(new THREE.BoxGeometry(w, 0.2, d), MAT.stone);
-  base.position.y = 0.1;
-  base.receiveShadow = true;
-  g.add(base);
-  for (const [sx, sz] of [[-w * 0.42, -d * 0.42], [w * 0.42, -d * 0.42], [-w * 0.42, d * 0.42], [w * 0.42, d * 0.42]]) {
-    const stake = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.07, 0.75, 5), MAT.wood);
-    stake.position.set(sx, 0.42, sz);
+  // Surveyed stone curb & inner gravel plot
+  const curb = new THREE.Mesh(new THREE.BoxGeometry(w, 0.16, d), MAT.marbleShade);
+  curb.position.y = 0.08;
+  curb.receiveShadow = true;
+  const inner = new THREE.Mesh(new THREE.BoxGeometry(w - 0.36, 0.19, d - 0.36), MAT.stone);
+  inner.position.y = 0.095;
+  inner.receiveShadow = true;
+  g.add(curb, inner);
+
+  // Corner surveyor posts + rope rails
+  const corners = [
+    [-w * 0.44, -d * 0.44],
+    [w * 0.44, -d * 0.44],
+    [w * 0.44, d * 0.44],
+    [-w * 0.44, d * 0.44],
+  ];
+  for (const [sx, sz] of corners) {
+    const stake = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.08, 0.85, 6), MAT.wood);
+    stake.position.set(sx, 0.45, sz);
+    stake.castShadow = true;
     g.add(stake);
   }
+  const railW = new THREE.Mesh(new THREE.BoxGeometry(w * 0.88, 0.05, 0.05), MAT.gold);
+  railW.position.set(0, 0.68, d * 0.44);
+  const railBack = railW.clone();
+  railBack.position.z = -d * 0.44;
+  g.add(railW, railBack);
+
+  // Wooden signpost + readable plaque showing what can be built here
+  const signPost = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.06, 1.4, 6), MAT.wood);
+  signPost.position.set(0, 0.72, 0);
+  g.add(signPost);
+
+  const sprite = createPlotSignSprite(label);
+  sprite.position.set(0, 1.95, 0);
+  g.add(sprite);
+
   return g;
 }
 
+
 function buildWarehouse(level) {
-  if (level === 0) return buildFoundation(3.8, 3.0);
+  if (level === 0) return buildFoundation(3.8, 3.0, "🏺 Warehouse");
   const g = new THREE.Group();
   const scale = 1 + Math.min(level - 1, 6) * 0.04;
   const body = new THREE.Mesh(new THREE.BoxGeometry(3.6, 1.85, 2.8), MAT.marbleShade);
@@ -446,7 +509,7 @@ function buildWarehouse(level) {
 }
 
 function buildAcademy(level) {
-  if (level === 0) return buildFoundation(4.0, 3.4);
+  if (level === 0) return buildFoundation(4.0, 3.4, "📜 Academy");
   const g = new THREE.Group();
   const scale = 1 + Math.min(level - 1, 6) * 0.035;
   const base = new THREE.Mesh(new THREE.BoxGeometry(4.2, 0.35, 3.6), MAT.marbleShade);
@@ -472,7 +535,7 @@ function buildAcademy(level) {
 }
 
 function buildMarketplace(level) {
-  if (level === 0) return buildFoundation(4.2, 3.4);
+  if (level === 0) return buildFoundation(4.2, 3.4, "⚖️ Market");
   const g = new THREE.Group();
   const plaza = new THREE.Mesh(new THREE.BoxGeometry(4.6, 0.22, 3.8), MAT.marbleShade);
   plaza.position.y = 0.11;
@@ -496,7 +559,7 @@ function buildMarketplace(level) {
 }
 
 function buildWall(level) {
-  if (level === 0) return buildFoundation(5.2, 1.2);
+  if (level === 0) return buildFoundation(5.2, 1.3, "🧱 City Wall");
   const g = new THREE.Group();
   const h = 1.45 + Math.min(level, 10) * 0.16;
   const wall = new THREE.Mesh(new THREE.BoxGeometry(6.8, h, 0.85), MAT.stone);
@@ -517,7 +580,7 @@ function buildWall(level) {
 }
 
 function buildCave(level) {
-  if (level === 0) return buildFoundation(3.0, 2.6);
+  if (level === 0) return buildFoundation(3.0, 2.6, "🕳️ Cave");
   const g = new THREE.Group();
   const mound = new THREE.Mesh(new THREE.DodecahedronGeometry(1.85, 0), MAT.stone);
   mound.scale.set(1.25, 0.88, 1.05);
@@ -540,7 +603,7 @@ function buildCave(level) {
 }
 
 function buildTower(level) {
-  if (level === 0) return buildFoundation(2.8, 2.8);
+  if (level === 0) return buildFoundation(2.8, 2.8, "🗼 Tower");
   const g = new THREE.Group();
   const h = 3.2 + Math.min(level, 5) * 0.55;
   const shaft = new THREE.Mesh(new THREE.CylinderGeometry(1.05, 1.32, h, 8), MAT.stone);

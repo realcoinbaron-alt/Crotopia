@@ -1,0 +1,114 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import {
+  STATE_VERSION,
+  applyAction,
+  createInitialState,
+  getActiveCity,
+  migrate,
+  tickState,
+} from "../js/game/state.js";
+import { nextRandom } from "../js/game/rng.js";
+import { getPopulationStats, getStorageCap } from "../js/game/production.js";
+
+test("Schema migration upgrades legacy v1 save cleanly to latest version", () => {
+  const t0 = 1700000000000;
+  const legacyV1 = {
+    version: 1,
+    cityName: "LegacyPolis",
+    resources: { wood: 400, stone: 350, silver: 300 },
+    buildings: { senate: { level: 3 }, barracks: { level: 2 } },
+    buildQueue: [],
+    quests: {},
+  };
+  const m = migrate(legacyV1, t0);
+  assert.equal(m.version, STATE_VERSION);
+  const city = getActiveCity(m);
+  assert.equal(city.name, "LegacyPolis");
+  assert.equal(city.buildings.senate.level, 3);
+  assert.equal(city.buildings.warehouse.level, 0);
+  assert.ok(m.world.islands.length >= 9);
+  assert.ok(m.social.alliances.al_delian);
+});
+
+test("Seeded RNG produces identical sequences for identical seeds", () => {
+  const s1 = createInitialState(1700000000000, 999111);
+  const s2 = createInitialState(1700000000000, 999111);
+  const seq1 = [nextRandom(s1), nextRandom(s1), nextRandom(s1)];
+  const seq2 = [nextRandom(s2), nextRandom(s2), nextRandom(s2)];
+  assert.deepEqual(seq1, seq2);
+});
+
+test("Offline timestamp catch-up completes buildings, land units, naval ships, and research", () => {
+  const t0 = 1700000000000;
+  const s = createInitialState(t0);
+  const city = getActiveCity(s);
+  city.buildings.academy.level = 3;
+  city.resources = { wood: 1500, stone: 1500, silver: 1500 };
+
+  assert.equal(applyAction(s, { type: "upgrade", building: "warehouse" }, t0).ok, true);
+  assert.equal(applyAction(s, { type: "recruit", unit: "slinger", count: 4 }, t0).ok, true);
+  assert.equal(applyAction(s, { type: "buildShip", unit: "transport", count: 2 }, t0).ok, true);
+  assert.equal(applyAction(s, { type: "research", techId: "ceramics" }, t0).ok, true);
+
+  // Fast-forward 2 minutes offline
+  tickState(s, t0 + 120000);
+  assert.equal(city.buildings.warehouse.level, 1);
+  assert.equal(city.units.slinger, 4);
+  assert.equal(city.units.transport, 2);
+  assert.equal(city.researched.ceramics, true);
+  assert.ok(getStorageCap(city) >= 3500);
+});
+
+test("Gods, Favor accumulation, Spells, and Mythical units work deterministically", () => {
+  const t0 = 1700000000000;
+  const s = createInitialState(t0);
+  const city = getActiveCity(s);
+  assert.equal(applyAction(s, { type: "chooseGod", godId: "athena" }, t0).ok, true);
+  tickState(s, t0 + 180000); // +3 min favor
+  assert.ok(city.favor >= 60);
+  const before = Object.values(city.units).reduce((a, b) => a + b, 0);
+  assert.equal(applyAction(s, { type: "castSpell", spellId: "patroness" }, t0 + 180000).ok, true);
+  const after = Object.values(city.units).reduce((a, b) => a + b, 0);
+  assert.equal(after - before, 4);
+});
+
+test("Farming Villages, Combat, Social, and Conquest + Multi-City flow end-to-end", () => {
+  const t0 = 1700000000000;
+  const s = createInitialState(t0);
+  const city = getActiveCity(s);
+
+  // Village demand & trade
+  assert.equal(applyAction(s, { type: "villageDemand", villageId: "v_delos_1" }, t0).ok, true);
+  assert.equal(applyAction(s, { type: "villageTrade", villageId: "v_delos_2", give: "wood", receive: "silver", amount: 50 }, t0).ok, true);
+
+  // Alliance, chat, PM, market trade
+  assert.equal(applyAction(s, { type: "createAlliance", name: "Cronos", tag: "CRO" }, t0).ok, true);
+  assert.equal(applyAction(s, { type: "sendAllianceChat", text: "Rally!" }, t0).ok, true);
+  assert.equal(applyAction(s, { type: "sendMessage", to: "Pericles", text: "Hail!" }, t0).ok, true);
+  city.buildings.marketplace.level = 1;
+  assert.equal(applyAction(s, { type: "marketTrade", give: "stone", receive: "wood", amount: 50 }, t0).ok, true);
+
+  // Sea attack without transports rejected
+  city.units.hoplite = 25;
+  const blocked = applyAction(s, { type: "sendAttack", targetId: "ai_corinth", units: { hoplite: 25 } }, t0);
+  assert.equal(blocked.ok, false);
+
+  // Land attack on same-island AI city succeeds and returns with loot
+  const atk = applyAction(s, { type: "sendAttack", targetId: "ai_sparta", units: { hoplite: 25 } }, t0);
+  assert.equal(atk.ok, true);
+  tickState(s, t0 + 180000);
+  assert.ok(s.reports.length >= 1);
+  assert.equal(s.reports[0].attackerWon, true);
+
+  // Colony founding + switching cities
+  city.units.colony_ship = 1;
+  const fnd = applyAction(s, { type: "foundCity", spotId: "spot_santorini", name: "Santorini Polis" }, t0 + 180000);
+  assert.equal(fnd.ok, true);
+  tickState(s, t0 + 360000);
+  const cityIds = Object.keys(s.cities);
+  assert.equal(cityIds.length, 2);
+  assert.equal(applyAction(s, { type: "switchCity", cityId: cityIds[1] }, t0 + 360000).ok, true);
+  assert.equal(getActiveCity(s).name, "Santorini Polis");
+  assert.ok(getPopulationStats(getActiveCity(s)).max > 0);
+});

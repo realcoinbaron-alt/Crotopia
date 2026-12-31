@@ -247,7 +247,7 @@ export function saveState(state, storage = typeof localStorage !== "undefined" ?
 export function tickState(state, now = Date.now()) {
   const rawDt = (now - state.lastTickAt) / 1000;
   if (rawDt <= 0) {
-    return { completedBuilds: [], trainedUnits: [], questUnlocked: false };
+    return { completedBuilds: [], trainedUnits: [], completedResearch: [], newReports: [], questUnlocked: false };
   }
 
   const dt = Math.min(rawDt, 86400);
@@ -259,7 +259,7 @@ export function tickState(state, now = Date.now()) {
   const newReports = [];
 
   for (const city of Object.values(state.cities)) {
-    applyProduction(city, dt);
+    applyProduction(city, dt, now);
 
     // Process research queue
     while (city.researchQueue.length > 0 && city.researchQueue[0].finishesAt <= now) {
@@ -555,7 +555,7 @@ export function applyAction(state, action, now = Date.now()) {
     city.resources.stone -= totalCost.stone;
     city.resources.silver -= totalCost.silver;
 
-    const unitTimeSec = getRecruitTimeSec(city, unitId);
+    const unitTimeSec = getRecruitTimeSec(city, unitId, now);
     const lastFinish =
       city.recruitQueue.length > 0
         ? city.recruitQueue[city.recruitQueue.length - 1].finishesAt
@@ -631,7 +631,7 @@ export function applyAction(state, action, now = Date.now()) {
     city.resources.stone -= totalCost.stone;
     city.resources.silver -= totalCost.silver;
 
-    const unitTimeSec = getShipTimeSec(city, unitId);
+    const unitTimeSec = getShipTimeSec(city, unitId, now);
     const lastFinish =
       city.navalQueue.length > 0
         ? city.navalQueue[city.navalQueue.length - 1].finishesAt

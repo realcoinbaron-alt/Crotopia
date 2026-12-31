@@ -183,8 +183,10 @@ html, body {
   color: #1c1409;
   border: none;
   border-radius: 8px;
-  padding: 6px 12px;
-  font-size: 12px;
+  min-height: 44px;
+  min-width: 64px;
+  padding: 8px 14px;
+  font-size: 13px;
   font-weight: 800;
   cursor: pointer;
   box-shadow: 0 2px 8px rgba(0, 0, 0, 0.25);
@@ -286,8 +288,9 @@ html, body {
 
 .popup-card {
   width: 100%;
-  max-width: 480px;
+  max-width: min(480px, calc(100vw - 16px));
   max-height: min(82vh, 660px);
+  overflow-x: hidden;
   background: var(--bg-panel);
   border: 2px solid var(--border-gold);
   border-radius: 18px;
@@ -339,8 +342,9 @@ html, body {
 }
 
 .btn-close {
-  width: 36px;
-  height: 36px;
+  width: 44px;
+  height: 44px;
+  flex-shrink: 0;
   border-radius: 50%;
   border: 1px solid var(--border-gold-dim);
   background: rgba(255, 255, 255, 0.08);
@@ -526,10 +530,12 @@ html, body {
   border: none;
   background: rgba(181, 56, 46, 0.12);
   color: var(--accent-red);
-  font-size: 11px;
+  min-height: 44px;
+  min-width: 44px;
+  font-size: 12px;
   font-weight: 700;
-  padding: 3px 8px;
-  border-radius: 6px;
+  padding: 6px 12px;
+  border-radius: 8px;
   cursor: pointer;
 }
 
@@ -588,8 +594,9 @@ html, body {
 }
 
 .btn-upgrade-sm {
-  min-height: 36px;
-  padding: 6px 12px;
+  min-height: 44px;
+  min-width: 44px;
+  padding: 8px 14px;
   border: none;
   border-radius: 9px;
   background: linear-gradient(180deg, #d7a645, #a97822);
@@ -701,8 +708,9 @@ html, body {
 }
 
 .btn-train {
-  min-height: 36px;
-  padding: 6px 10px;
+  min-height: 44px;
+  min-width: 44px;
+  padding: 8px 12px;
   border: none;
   border-radius: 8px;
   background: linear-gradient(180deg, #d7a645, #a97822);
@@ -735,7 +743,7 @@ html, body {
 
 .tab-btn {
   flex: 1;
-  min-height: 38px;
+  min-height: 44px;
   border-radius: 9px;
   border: 1.5px solid var(--border-gold-dim);
   background: transparent;
@@ -772,3 +780,13 @@ html, body {
   box-shadow: var(--shadow-soft);
 }
 .map-fab:active { transform: scale(0.96); }
+
+/* Mobile QA polish: ensure inputs and buttons never clip or shrink below 44px */
+.popup-body input[type="text"] {
+  min-height: 44px;
+  font-size: 16px;
+}
+.popup-body {
+  overflow-x: hidden;
+  word-break: break-word;
+}

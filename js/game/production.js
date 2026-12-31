@@ -83,7 +83,7 @@ export function getPopulationStats(stateOrCity) {
   return { used, max, free: Math.max(0, max - used) };
 }
 
-export function getProductionRates(stateOrCity) {
+export function getProductionRates(stateOrCity, now = Date.now()) {
   const city = resolveCity(stateOrCity);
   const timberLvl = city.buildings.timber?.level ?? 0;
   const quarryLvl = city.buildings.quarry?.level ?? 0;
@@ -91,7 +91,7 @@ export function getProductionRates(stateOrCity) {
   const templeLvl = city.buildings.temple?.level ?? 0;
   const senateLvl = city.buildings.senate?.level ?? 1;
 
-  const happyMult = city.activeBuffs?.happiness > Date.now() ? 1.5 : 1;
+  const happyMult = city.activeBuffs?.happiness > now ? 1.5 : 1;
   const templeMult = (1 + templeLvl * 0.06) * happyMult;
 
   const baseWood = 6 + senateLvl * 2;
@@ -143,23 +143,23 @@ export function getUpgradeCost(stateOrCity, buildingId, targetLevel) {
   };
 }
 
-export function getShipTimeSec(stateOrCity, unitId) {
+export function getShipTimeSec(stateOrCity, unitId, now = Date.now()) {
   const city = resolveCity(stateOrCity);
   const def = UNIT_DEFS[unitId];
   if (!def) return 15;
   const harborLvl = city.buildings.harbor?.level ?? 1;
   const swMult = city.researched?.shipwright ? 0.85 : 1;
-  const oceanMult = city.activeBuffs?.call_ocean > Date.now() ? 0.6 : 1;
+  const oceanMult = city.activeBuffs?.call_ocean > now ? 0.6 : 1;
   const speedMult = Math.max(0.32, (1 - Math.max(0, harborLvl - 1) * 0.03) * swMult * oceanMult);
   return Math.max(4, Math.round(def.trainTimeSec * speedMult));
 }
 
-export function getRecruitTimeSec(stateOrCity, unitId) {
+export function getRecruitTimeSec(stateOrCity, unitId, now = Date.now()) {
   const city = resolveCity(stateOrCity);
   const def = UNIT_DEFS[unitId];
   if (!def) return 10;
   const barracksLvl = city.buildings.barracks?.level ?? 1;
-  const growthMult = city.activeBuffs?.pop_growth > Date.now() ? 0.6 : 1;
+  const growthMult = city.activeBuffs?.pop_growth > now ? 0.6 : 1;
   const speedMult = Math.max(0.35, (1 - Math.max(0, barracksLvl - 1) * 0.03) * growthMult);
   return Math.max(2, Math.round(def.trainTimeSec * speedMult));
 }
@@ -228,9 +228,9 @@ export function getFavorRatePerMin(stateOrCity) {
   return Math.round(8 * Math.sqrt(templeLvl) * 10) / 10;
 }
 
-export function applyProduction(city, dtSec) {
+export function applyProduction(city, dtSec, now = Date.now()) {
   if (dtSec <= 0) return;
-  const { perSec } = getProductionRates(city);
+  const { perSec } = getProductionRates(city, now);
   const cap = getStorageCap(city);
 
   city.resources.wood = Math.min(cap, city.resources.wood + perSec.wood * dtSec);

@@ -743,7 +743,8 @@ export function createSenateUI(store, { onClose, showToast } = {}) {
         </div>
         <div id="ai-city-actions" class="popup-actions">
           <button class="btn-primary" data-attack-all="${ai.id}">⚔️ Attack</button>
-          <button class="btn-secondary" data-conquer-ai="${ai.id}">👑 Conquer (Colony Ship)</button>
+          <button class="btn-secondary" data-support-target="${ai.id}">🛡️ Support</button>
+          <button class="btn-secondary" data-conquer-ai="${ai.id}">👑 Conquer</button>
         </div>
       </div>
     `;
@@ -751,7 +752,23 @@ export function createSenateUI(store, { onClose, showToast } = {}) {
 
   function renderReportsView(state, now) {
     const mvs = state.movements || [];
+    const sups = state.stationedSupport || [];
     const reps = state.reports || [];
+    const supHtml =
+      sups.length === 0
+        ? ""
+        : `<div class="queue-section">
+            <div class="section-label">Stationed Support (${sups.length})</div>
+            ${sups
+              .map((s) => {
+                const cnt = Object.values(s.units || {}).reduce((a, b) => a + b, 0);
+                return `<div class="queue-item-top">
+                  <span>🛡️ ${cnt} troops in ${s.targetName}</span>
+                  <button class="btn-cancel" data-recall-support="${s.id}">↩️ Recall</button>
+                </div>`;
+              })
+              .join("")}
+          </div>`;
     const mvHtml =
       mvs.length === 0
         ? ""
@@ -802,6 +819,7 @@ export function createSenateUI(store, { onClose, showToast } = {}) {
       </div>
       <div class="popup-body">
         ${mvHtml}
+        ${supHtml}
         <div class="senate-list">${repHtml}</div>
       </div>
     `;
@@ -1150,6 +1168,26 @@ export function createSenateUI(store, { onClose, showToast } = {}) {
       const r = store.dispatch({ type: "conquerCity", targetId, units });
       showToast?.(r.ok ? `👑 Conquest fleet sailing! Arrives in ${r.travelSec}s.` : r.error);
       if (r.ok) openReports();
+      return;
+    }
+    const supBtn = e.target.closest("[data-support-target]");
+    if (supBtn) {
+      const targetId = supBtn.getAttribute("data-support-target");
+      const city = getActiveCity(store.getState());
+      const units = {};
+      for (const [id, c] of Object.entries(city.units || {})) {
+        if (c > 0 && id !== "colony_ship") units[id] = Math.max(1, Math.floor(c / 2));
+      }
+      const r = store.dispatch({ type: "sendSupport", targetId, units });
+      showToast?.(r.ok ? `🛡️ Support marching! Arrives in ${r.travelSec}s.` : r.error);
+      if (r.ok) openReports();
+      return;
+    }
+    const recBtn = e.target.closest("[data-recall-support]");
+    if (recBtn) {
+      const r = store.dispatch({ type: "recallSupport", supportId: recBtn.getAttribute("data-recall-support") });
+      showToast?.(r.ok ? `↩️ Recalling support (returns in ${r.travelSec}s)` : r.error);
+      render(store.getState());
       return;
     }
     const atkBtn = e.target.closest("[data-attack-all]");

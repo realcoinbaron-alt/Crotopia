@@ -112,3 +112,25 @@ test("Farming Villages, Combat, Social, and Conquest + Multi-City flow end-to-en
   assert.equal(getActiveCity(s).name, "Santorini Polis");
   assert.ok(getPopulationStats(getActiveCity(s)).max > 0);
 });
+
+test("Support movements station troops and Recall returns them safely", () => {
+  const t0 = 1700000000000;
+  const s = createInitialState(t0);
+  const city = getActiveCity(s);
+  city.units.hoplite = 10;
+
+  const r1 = applyAction(s, { type: "sendSupport", targetId: "ai_sparta", units: { hoplite: 6 } }, t0);
+  assert.equal(r1.ok, true);
+  assert.equal(city.units.hoplite, 4);
+
+  tickState(s, t0 + 120000);
+  assert.equal(s.stationedSupport.length, 1);
+  const supId = s.stationedSupport[0].id;
+
+  const r2 = applyAction(s, { type: "recallSupport", supportId: supId }, t0 + 120000);
+  assert.equal(r2.ok, true);
+  assert.equal(s.stationedSupport.length, 0);
+
+  tickState(s, t0 + 240000);
+  assert.equal(city.units.hoplite, 10);
+});

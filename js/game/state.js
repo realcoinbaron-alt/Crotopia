@@ -29,7 +29,7 @@ import { QUEST_DEFS, evaluateQuests } from "./quests.js";
 
 export const STORAGE_KEY = "crotopia_state";
 export const LEGACY_STORAGE_KEY = "grepolis_polis_state_v1";
-export const STATE_VERSION = 9;
+export const STATE_VERSION = 10;
 export const MAX_BUILD_QUEUE = 2;
 export const MAX_RECRUIT_QUEUE = 4;
 
@@ -105,6 +105,7 @@ export function createInitialState(now = Date.now(), seed = 133742) {
     quests,
     world: createInitialWorld(now),
     movements: [],
+    stationedSupport: [],
     reports: [],
     social: createInitialSocial(now),
   };
@@ -200,6 +201,7 @@ export function migrate(raw, now = Date.now()) {
     }
   }
   if (!Array.isArray(data.movements)) data.movements = [];
+  if (!Array.isArray(data.stationedSupport)) data.stationedSupport = [];
   if (!Array.isArray(data.reports)) data.reports = [];
   if (!data.social || !data.social.alliances) data.social = createInitialSocial(now);
   data.version = STATE_VERSION;
@@ -395,6 +397,32 @@ export function tickState(state, now = Date.now()) {
           state.reports.unshift(rep);
           newReports.push(rep);
         }
+      } else if (mv.kind === "support") {
+        state.stationedSupport.push({
+          id: `sup_${now}_${randomInt(state, 100, 999)}`,
+          fromCityId: mv.fromCityId,
+          fromName: mv.fromName,
+          targetId: mv.targetId,
+          targetName: mv.toName,
+          isSea: mv.isSea,
+          units: { ...mv.units },
+          stationedAt: now,
+        });
+        const rep = {
+          id: `rep_sup_${now}_${randomInt(state, 10, 99)}`,
+          at: now,
+          read: false,
+          attackerName: mv.fromName,
+          defenderName: mv.toName,
+          attackerWon: true,
+          navalBlocked: false,
+          luckPct: 0,
+          wallDamaged: 0,
+          loot: { wood: 0, stone: 0, silver: 0 },
+          note: `Support troops arrived and stationed in ${mv.toName}.`,
+        };
+        state.reports.unshift(rep);
+        newReports.push(rep);
       } else if (mv.kind === "aiAttack") {
         const defender = state.cities[mv.toCityId];
         const ai = state.world?.aiCities?.[mv.fromAiId];
@@ -964,6 +992,80 @@ export function applyAction(state, action, now = Date.now()) {
       departedAt: now,
       arrivesAt: now + travelSec * 1000,
       returning: false,
+    };
+    state.movements.push(mv);
+    return { ok: true, movement: mv, travelSec };
+  }
+
+  if (action.type === "sendSupport") {
+    const target =
+      state.cities[action.targetId] ||
+      state.world?.aiCities?.[action.targetId] ||
+      state.world?.playerCities?.[action.targetId];
+    if (!target || target.id === city.id) {
+      return { ok: false, error: "Choose another city to support" };
+    }
+    const sent = {};
+    let totalCount = 0;
+    for (const [id, rawC] of Object.entries(action.units || {})) {
+      const c = Math.floor(Number(rawC) || 0);
+      if (c <= 0) continue;
+      if ((city.units[id] || 0) < c) return { ok: false, error: `Not enough ${UNIT_DEFS[id]?.name || id}` };
+      sent[id] = c;
+      totalCount += c;
+    }
+    if (totalCount <= 0) return { ok: false, error: "Select at least 1 unit to send as support" };
+    const isSea = city.islandId !== target.islandId;
+    if (isSea) {
+      const landCount = getLandUnitCount(sent);
+      const cap = getTransportCapacity(sent);
+      if (landCount > cap) {
+        return { ok: false, error: `Sea support needs Transport Boats (capacity ${cap} < ${landCount})` };
+      }
+    }
+    for (const [id, c] of Object.entries(sent)) city.units[id] -= c;
+    const travelSec = computeTravelSec(city, target, sent);
+    const mv = {
+      id: `mv_sup_${now}_${randomInt(state, 100, 999)}`,
+      kind: "support",
+      fromCityId: city.id,
+      fromName: city.name,
+      targetId: target.id,
+      toName: target.name,
+      isSea,
+      units: sent,
+      departedAt: now,
+      arrivesAt: now + travelSec * 1000,
+      returning: false,
+    };
+    state.movements.push(mv);
+    return { ok: true, movement: mv, travelSec };
+  }
+
+  if (action.type === "recallSupport") {
+    const idx = (state.stationedSupport || []).findIndex((s) => s.id === action.supportId);
+    if (idx === -1) return { ok: false, error: "Stationed support not found" };
+    const [sup] = state.stationedSupport.splice(idx, 1);
+    const origin = state.cities[sup.fromCityId] || city;
+    const target =
+      state.cities[sup.targetId] ||
+      state.world?.aiCities?.[sup.targetId] ||
+      state.world?.playerCities?.[sup.targetId] ||
+      { x: 0, z: 0 };
+    const travelSec = computeTravelSec(origin, target, sup.units);
+    const mv = {
+      id: `mv_rec_${now}_${randomInt(state, 100, 999)}`,
+      kind: "support",
+      fromCityId: sup.fromCityId,
+      fromName: sup.fromName,
+      targetId: sup.targetId,
+      toName: sup.targetName,
+      isSea: sup.isSea,
+      units: sup.units,
+      departedAt: now,
+      arrivesAt: now,
+      returning: true,
+      returnsAt: now + travelSec * 1000,
     };
     state.movements.push(mv);
     return { ok: true, movement: mv, travelSec };

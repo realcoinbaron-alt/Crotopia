@@ -132,7 +132,9 @@ function boot() {
       if (btn) btn.textContent = viewMode === "map" ? "🏝️ City" : "🗺️ World";
       // Land at matching zoom on the new scene
       cameraCtrl.setDistance(viewMode === "map" ? 56 : (window.innerHeight > window.innerWidth ? 56 : 49));
-      cameraCtrl.focusOn({ x: 0, z: viewMode === "map" ? 2 : 3.2 });
+      cameraCtrl.focusOn(viewMode === "map"
+        ? { x: 0, z: 2 }
+        : window.innerHeight > window.innerWidth ? { x: -0.85, z: 0.85 } : { x: 0, z: 3.2 });
       onComplete?.();
       setTimeout(() => {
         if (fogOverlay) fogOverlay.classList.remove("active");

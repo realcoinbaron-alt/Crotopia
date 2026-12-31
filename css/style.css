@@ -1013,3 +1013,119 @@ html, body {
 
 .rank-pts { color: #805600; }
 .popup-card .rank-pos { color: #604b2b; }
+
+/* Bottom HUD: queue above a single, evenly spaced navigation row */
+.bottom-hud {
+  position: fixed;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 19;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  padding: 0 max(8px, env(safe-area-inset-right)) max(14px, env(safe-area-inset-bottom)) max(8px, env(safe-area-inset-left));
+  pointer-events: none;
+}
+.bottom-hud-buttons {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px;
+  width: 100%;
+  min-width: 0;
+}
+.bottom-hud .bottom-hud-buttons > button {
+  position: static;
+  top: auto;
+  bottom: auto;
+  left: auto;
+  right: auto;
+  flex: 0 0 auto;
+  justify-content: center;
+  min-width: 44px;
+  min-height: 44px;
+  height: 46px;
+  padding: 6px;
+  line-height: 1;
+  white-space: nowrap;
+  pointer-events: auto;
+}
+.bottom-hud .bottom-hud-buttons > #map-fab,
+.bottom-hud .bottom-hud-buttons > #army-fab {
+  padding-left: 8px;
+  padding-right: 8px;
+  font-size: 12px;
+}
+.bottom-hud .queue-pill {
+  position: static;
+  transform: none;
+  left: auto;
+  bottom: auto;
+  max-width: 100%;
+  min-height: 44px;
+  justify-content: center;
+  padding: 7px 14px;
+  white-space: normal;
+  text-align: center;
+  cursor: pointer;
+  pointer-events: auto;
+}
+.bottom-hud .queue-dot { flex: 0 0 8px; }
+
+@media (min-width: 640px) {
+  .bottom-hud {
+    padding-left: max(12px, env(safe-area-inset-left));
+    padding-right: max(12px, env(safe-area-inset-right));
+  }
+  .bottom-hud .bottom-hud-buttons {
+    justify-content: flex-start;
+    gap: 8px;
+  }
+  .bottom-hud .bottom-hud-buttons > #army-fab { margin-left: auto; }
+  .bottom-hud .bottom-hud-buttons > #map-fab,
+  .bottom-hud .bottom-hud-buttons > #army-fab {
+    padding: 8px 14px;
+    font-size: 13px;
+  }
+}
+
+.toast-container {
+  bottom: calc(var(--bottom-hud-height, calc(max(14px, env(safe-area-inset-bottom)) + 98px)) + 10px);
+  width: max-content;
+  max-width: calc(100vw - 20px);
+}
+.toast {
+  max-width: 100%;
+  text-align: center;
+  border-radius: 16px;
+}
+
+.quest-widget {
+  max-width: min(290px, calc(100vw - 76px - env(safe-area-inset-left) - env(safe-area-inset-right)));
+}
+.quest-card.quest-collapsed {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  min-height: 40px;
+  padding: 4px 10px;
+  line-height: 1.15;
+}
+.quest-card.quest-collapsed .quest-title {
+  margin-top: 1px;
+  font-size: 12px;
+}
+.hud-bar .res-pill { white-space: nowrap; }
+
+@media (max-width: 370px) {
+  .hud-bar {
+    gap: 2px;
+    padding: 5px 4px;
+  }
+  .hud-bar .res-pill {
+    gap: 2px;
+    padding: 2px 3px;
+  }
+}

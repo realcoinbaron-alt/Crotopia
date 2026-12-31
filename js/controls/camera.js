@@ -8,7 +8,9 @@ import * as THREE from "three";
  * - Clean tap vs. drag detection for building selection
  */
 export function createCameraController(camera, domElement, { onTap, onZoomOutThreshold, onZoomInThreshold } = {}) {
-  const target = new THREE.Vector3(0, 1.4, 3.2);
+  // Shift the portrait city down slightly to clear the quest card and resource bar.
+  const portrait = window.innerHeight > window.innerWidth;
+  const target = new THREE.Vector3(portrait ? -0.85 : 0, 1.4, portrait ? 0.85 : 3.2);
   let yaw = 0.35;      // Radians around Y axis
   let pitch = 0.72;    // Radians from horizontal (0.42..1.25)
   let distance = window.innerHeight > window.innerWidth ? 56 : 49;   // Distance from target (15..68)

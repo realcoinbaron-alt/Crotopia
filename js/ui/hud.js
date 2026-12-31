@@ -75,7 +75,7 @@ export function createHud(store, { onOpenSenate, onOpenBarracks, onOpenHarbor, o
     }
 
     elQuest.innerHTML = `
-      <div class="quest-card ${active.completed ? "quest-ready" : ""}" data-role="quest-toggle">
+      <div class="quest-card ${active.completed ? "quest-ready" : ""} ${questCollapsed ? "quest-collapsed" : ""}" data-role="quest-toggle">
         <div class="quest-header">
           <span class="quest-tag">Crotopia Quest · ${active.progress}</span>
           <span class="quest-tag">${questCollapsed ? "▸" : "▾"}</span>
@@ -158,7 +158,6 @@ export function createHud(store, { onOpenSenate, onOpenBarracks, onOpenHarbor, o
     elSocialFab = document.createElement("button");
     elSocialFab.id = "social-fab";
     elSocialFab.className = "map-fab";
-    elSocialFab.style.left = "max(118px, calc(env(safe-area-inset-left) + 108px))";
     elSocialFab.textContent = "🤝";
     elSocialFab.setAttribute("aria-label", "Alliance & Diplomacy");
     document.getElementById("game-root").appendChild(elSocialFab);
@@ -170,7 +169,6 @@ export function createHud(store, { onOpenSenate, onOpenBarracks, onOpenHarbor, o
     elRepFab = document.createElement("button");
     elRepFab.id = "reports-fab";
     elRepFab.className = "map-fab";
-    elRepFab.style.left = "max(170px, calc(env(safe-area-inset-left) + 160px))";
     elRepFab.textContent = "📜";
     elRepFab.setAttribute("aria-label", "Battle Reports");
     document.getElementById("game-root").appendChild(elRepFab);
@@ -182,7 +180,6 @@ export function createHud(store, { onOpenSenate, onOpenBarracks, onOpenHarbor, o
     elRankFab = document.createElement("button");
     elRankFab.id = "rank-fab";
     elRankFab.className = "map-fab";
-    elRankFab.style.left = "max(222px, calc(env(safe-area-inset-left) + 212px))";
     elRankFab.textContent = "🏆";
     elRankFab.title = "Rankings / Leaderboards";
     elRankFab.setAttribute("aria-label", "Rankings");
@@ -193,6 +190,25 @@ export function createHud(store, { onOpenSenate, onOpenBarracks, onOpenHarbor, o
   elArmyFab.addEventListener("click", () => {
     onOpenBarracks?.();
   });
+
+  // Keep the queue and navigation in separate rows so neither can cover the other.
+  const bottomHud = document.createElement("nav");
+  bottomHud.id = "bottom-hud";
+  bottomHud.className = "bottom-hud";
+  bottomHud.setAttribute("aria-label", "City navigation");
+  const buttonRow = document.createElement("div");
+  buttonRow.className = "bottom-hud-buttons";
+  buttonRow.append(elMapFab, elSocialFab, elRepFab, elRankFab, elArmyFab);
+  bottomHud.append(elQueuePill, buttonRow);
+  document.getElementById("game-root").appendChild(bottomHud);
+
+  const updateBottomHud = () => {
+    const rect = bottomHud.getBoundingClientRect();
+    document.documentElement.style.setProperty("--bottom-hud-height", (window.innerHeight - rect.top) + "px");
+  };
+  if (typeof ResizeObserver !== "undefined") new ResizeObserver(updateBottomHud).observe(bottomHud);
+  window.addEventListener("resize", updateBottomHud);
+  updateBottomHud();
 
   function render(state, now = Date.now()) {
     const city = getActiveCity(state);

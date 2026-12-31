@@ -632,11 +632,40 @@ export function createIslandScene(scene) {
   const env = createEnvironmentDetails();
   scene.add(env);
 
+  const cDaySky = new THREE.Color(0x2e79c7);
+  const cNightSky = new THREE.Color(0x0c1b36);
+  const cDayHorizon = new THREE.Color(0xf6e6c8);
+  const cSunsetHorizon = new THREE.Color(0xf49d6e);
+  const cNightHorizon = new THREE.Color(0x1b3358);
+  const cDaySun = new THREE.Color(0xfff1d2);
+  const cSunsetSun = new THREE.Color(0xff9b54);
+  const cMoon = new THREE.Color(0x7aa4d6);
+  const tmpTop = new THREE.Color();
+  const tmpHor = new THREE.Color();
+
   return {
     terrain,
     seaMesh: sea.mesh,
     update(elapsedSec) {
       sea.material.uniforms.uTime.value = elapsedSec;
+      // Gentle 4-minute day/night cycle starting at bright midday (phase = 0.25)
+      const cycle = ((elapsedSec / 240) + 0.25) % 1;
+      const sunAngle = cycle * Math.PI * 2;
+      const elev = Math.sin(sunAngle); // 1 = noon, 0 = horizon, -1 = midnight
+      const dayFactor = THREE.MathUtils.clamp((elev + 0.15) / 0.85, 0, 1);
+      const sunsetFactor = Math.exp(-Math.pow((elev - 0.08) / 0.22, 2));
+
+      sun.position.set(Math.cos(sunAngle) * 48, Math.max(12, Math.abs(elev) * 48), 26);
+      sun.intensity = 0.45 + dayFactor * 1.15;
+      sun.color.copy(cMoon).lerp(cDaySun, dayFactor).lerp(cSunsetSun, sunsetFactor * 0.6);
+      hemi.intensity = 0.35 + dayFactor * 0.48;
+
+      tmpTop.copy(cNightSky).lerp(cDaySky, dayFactor);
+      tmpHor.copy(cNightHorizon).lerp(cDayHorizon, dayFactor).lerp(cSunsetHorizon, sunsetFactor * 0.55);
+      sky.material.uniforms.uTopColor.value.copy(tmpTop);
+      sky.material.uniforms.uHorizonColor.value.copy(tmpHor);
+      scene.fog.color.copy(tmpHor);
+      sea.material.uniforms.uFogColor.value.copy(tmpHor);
     },
   };
 }

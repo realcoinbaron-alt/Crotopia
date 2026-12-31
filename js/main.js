@@ -9,12 +9,15 @@ import { createCameraController } from "./controls/camera.js";
 import { createHud } from "./ui/hud.js";
 import { createSenateUI } from "./ui/senate.js";
 import { createNetClient } from "./net/client.js";
+import { createAudioEngine } from "./audio/sound.js";
+import { maybeShowTutorial } from "./ui/tutorial.js";
 
 function boot() {
   const canvas = document.getElementById("game-canvas");
 
   // 1. Pure game state store (persisted to localStorage)
   const store = createGameStore();
+  const audio = createAudioEngine();
 
   // 2. Three.js renderer (mobile-friendly capped pixel ratio, soft shadows)
   const renderer = new THREE.WebGLRenderer({
@@ -118,6 +121,7 @@ function boot() {
     if (hits.length > 0) {
       const buildingId = hits[0].object.userData.buildingId;
       if (buildingId) {
+        audio.playTap();
         buildings.setSelected(buildingId);
         senateUI.openBuilding(buildingId);
       }
@@ -145,6 +149,7 @@ function boot() {
     worldMap.sync(state);
     if (event.type === "milestone") {
       for (const done of event.completedBuilds || []) {
+        audio.playBuild();
         const def = BUILDING_DEFS[done.buildingId];
         hud.showToast(`${def.icon} ${def.name} reached Level ${done.targetLevel}!`);
       }
@@ -160,6 +165,7 @@ function boot() {
         hud.showToast(`📜 Battle Report: ${rep.attackerWon ? "Victory" : "Defeat"} vs ${rep.defenderName}`);
       }
       if (event.questUnlocked) {
+        audio.playFanfare();
         hud.showToast("✨ Quest complete! Tap the quest card to claim.");
       }
     }
@@ -215,6 +221,27 @@ function boot() {
     openMarket: () => senateUI.openMarket("trade"),
     closePopup: () => senateUI.close(),
   };
+
+  // Audio mute/unmute button (top-right, touch-friendly)
+  const audioBtn = document.createElement("button");
+  audioBtn.id = "audio-fab";
+  audioBtn.className = "map-fab";
+  audioBtn.style.bottom = "auto";
+  audioBtn.style.left = "auto";
+  audioBtn.style.top = "calc(max(10px, env(safe-area-inset-top)) + 54px)";
+  audioBtn.style.right = "max(10px, env(safe-area-inset-right))";
+  audioBtn.textContent = "🔇";
+  audioBtn.setAttribute("aria-label", "Toggle Sound & Music");
+  audioBtn.addEventListener("click", () => {
+    const isMuted = audio.toggleMute();
+    audioBtn.textContent = isMuted ? "🔇" : "🔊";
+  });
+  document.getElementById("game-root").appendChild(audioBtn);
+
+  // First-time tutorial (skipped automatically on returning visits or ?notut=1)
+  if (!new URLSearchParams(window.location.search).has("notut")) {
+    maybeShowTutorial();
+  }
 
   // 8. Main animation & simulation loop
   const clock = new THREE.Clock();

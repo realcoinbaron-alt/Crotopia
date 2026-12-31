@@ -8,6 +8,7 @@ import { createWorldMapScene } from "./render/worldmap.js";
 import { createCameraController } from "./controls/camera.js";
 import { createHud } from "./ui/hud.js";
 import { createSenateUI } from "./ui/senate.js";
+import { createNetClient } from "./net/client.js";
 
 function boot() {
   const canvas = document.getElementById("game-canvas");
@@ -44,7 +45,7 @@ function boot() {
   const worldMap = createWorldMapScene();
   let viewMode = "city"; // 'city' | 'map'
 
-  // 5. UI (menu hidden by default; opens on building tap)
+  // 5. UI (menu hidden by default; opens on building tap) & optional multiplayer net client
   let senateUI = null;
   const hud = createHud(store, {
     onOpenSenate: () => {
@@ -66,6 +67,18 @@ function boot() {
       return viewMode;
     },
   });
+
+  const net = createNetClient(store, {
+    onToast: (m) => hud.showToast(m),
+  });
+  const localDispatch = store.dispatch;
+  store.dispatch = (action, now) => {
+    if (net.connected && net.sendAction) {
+      net.sendAction(action);
+      return { ok: true, pending: true };
+    }
+    return localDispatch(action, now);
+  };
 
   senateUI = createSenateUI(store, {
     onClose: () => buildings.setSelected(null),

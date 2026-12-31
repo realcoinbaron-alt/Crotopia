@@ -337,6 +337,64 @@ export function tickState(state, now = Date.now()) {
             remainingMovements.push(mv);
           }
         }
+      } else if (mv.kind === "foundCity") {
+        const spot = state.world?.colonySpots?.find((s) => s.id === mv.spotId);
+        if (spot && !spot.claimedBy) {
+          const newId = `city_${Object.keys(state.cities).length + 1}_${now % 1000}`;
+          const newCity = createCityState(newId, mv.cityName || spot.name, {
+            islandId: spot.islandId,
+            x: spot.x,
+            z: spot.z,
+          });
+          state.cities[newId] = newCity;
+          spot.claimedBy = newId;
+          const rep = {
+            id: `rep_found_${now}`,
+            at: now,
+            read: false,
+            attackerName: mv.fromName,
+            defenderName: newCity.name,
+            attackerWon: true,
+            navalBlocked: false,
+            luckPct: 0,
+            wallDamaged: 0,
+            loot: { wood: 0, stone: 0, silver: 0 },
+            note: `Founded new Polis: ${newCity.name}!`,
+          };
+          state.reports.unshift(rep);
+          newReports.push(rep);
+        }
+      } else if (mv.kind === "conquest") {
+        const origin = state.cities[mv.fromCityId];
+        const target = state.world?.aiCities?.[mv.targetId];
+        if (origin && target) {
+          const rep = resolveBattle(state, {
+            attackerName: origin.name,
+            attackerCity: origin,
+            attackerUnits: mv.units,
+            defender: target,
+            defenderName: target.name,
+            isSea: mv.isSea,
+            now,
+          });
+          if (rep.attackerWon) {
+            const newId = `city_conq_${now % 10000}`;
+            const conquered = createCityState(newId, target.name, {
+              islandId: target.islandId,
+              x: target.x,
+              z: target.z,
+            });
+            conquered.buildings.wall.level = target.wallLevel || 1;
+            conquered.resources = { ...target.resources };
+            conquered.units = { ...conquered.units, ...rep.survivors };
+            conquered.units.colony_ship = Math.max(0, (conquered.units.colony_ship || 1) - 1);
+            state.cities[newId] = conquered;
+            delete state.world.aiCities[target.id];
+            rep.note = `Conquered ${target.name}! It now belongs to your empire.`;
+          }
+          state.reports.unshift(rep);
+          newReports.push(rep);
+        }
       } else if (mv.kind === "aiAttack") {
         const defender = state.cities[mv.toCityId];
         const ai = state.world?.aiCities?.[mv.fromAiId];
@@ -840,6 +898,68 @@ export function applyAction(state, action, now = Date.now()) {
       targetId: target.id,
       toName: target.name,
       isSea,
+      units: sent,
+      departedAt: now,
+      arrivesAt: now + travelSec * 1000,
+      returning: false,
+    };
+    state.movements.push(mv);
+    return { ok: true, movement: mv, travelSec };
+  }
+
+  if (action.type === "switchCity") {
+    if (!state.cities[action.cityId]) return { ok: false, error: "Unknown city" };
+    state.activeCityId = action.cityId;
+    return { ok: true, city: state.cities[action.cityId] };
+  }
+
+  if (action.type === "foundCity") {
+    const spot = state.world?.colonySpots?.find((s) => s.id === action.spotId);
+    if (!spot || spot.claimedBy) return { ok: false, error: "Colony spot unavailable" };
+    if ((city.units.colony_ship || 0) < 1) return { ok: false, error: "Requires 1 Colony Ship in Harbor" };
+    city.units.colony_ship -= 1;
+    const travelSec = computeTravelSec(city, spot, { colony_ship: 1 });
+    const mv = {
+      id: `mv_found_${now}`,
+      kind: "foundCity",
+      fromCityId: city.id,
+      fromName: city.name,
+      spotId: spot.id,
+      cityName: String(action.name || spot.name).trim().slice(0, 24) || spot.name,
+      toName: spot.name,
+      isSea: true,
+      units: { colony_ship: 1 },
+      departedAt: now,
+      arrivesAt: now + travelSec * 1000,
+      returning: false,
+    };
+    state.movements.push(mv);
+    return { ok: true, movement: mv, travelSec };
+  }
+
+  if (action.type === "conquerCity") {
+    const target = state.world?.aiCities?.[action.targetId];
+    if (!target) return { ok: false, error: "Unknown target city" };
+    if (!city.researched?.conquest) return { ok: false, error: "Research Conquest in the Academy first" };
+    if ((city.units.colony_ship || 0) < 1) return { ok: false, error: "Requires 1 Colony Ship" };
+    const sent = { colony_ship: 1 };
+    for (const [id, rawC] of Object.entries(action.units || {})) {
+      const c = Math.floor(Number(rawC) || 0);
+      if (c > 0 && id !== "colony_ship") {
+        if ((city.units[id] || 0) < c) return { ok: false, error: `Not enough ${UNIT_DEFS[id]?.name || id}` };
+        sent[id] = c;
+      }
+    }
+    for (const [id, c] of Object.entries(sent)) city.units[id] -= c;
+    const travelSec = computeTravelSec(city, target, sent);
+    const mv = {
+      id: `mv_conq_${now}`,
+      kind: "conquest",
+      fromCityId: city.id,
+      fromName: city.name,
+      targetId: target.id,
+      toName: target.name,
+      isSea: city.islandId !== target.islandId,
       units: sent,
       departedAt: now,
       arrivesAt: now + travelSec * 1000,

@@ -104,7 +104,9 @@ function boot() {
         const { mapKind, mapId } = hits[0].object.userData;
         if (mapKind === "village") senateUI.openVillage(mapId);
         else if (mapKind === "aiCity") senateUI.openAiCity(mapId);
+        else if (mapKind === "colonySpot") senateUI.openColonySpot(mapId);
         else if (mapKind === "playerCity") {
+          store.dispatch({ type: "switchCity", cityId: mapId });
           viewMode = "city";
           const btn = document.getElementById("map-fab");
           if (btn) btn.textContent = "🗺️ World";

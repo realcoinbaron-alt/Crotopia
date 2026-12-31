@@ -114,6 +114,12 @@ export function createSenateUI(store, { onClose, showToast } = {}) {
     render(store.getState());
   }
 
+  function openColonySpot(spotId) {
+    activeMode = { kind: "colonySpot", spotId };
+    backdrop.classList.remove("hidden");
+    render(store.getState());
+  }
+
   function openAiCity(aiId) {
     activeMode = { kind: "aiCity", aiId };
     backdrop.classList.remove("hidden");
@@ -736,8 +742,8 @@ export function createSenateUI(store, { onClose, showToast } = {}) {
           <div class="stat-box"><div class="stat-label">Est. Garrison</div><div class="stat-value">${Object.values(ai.units).reduce((a, b) => a + b, 0)} units</div></div>
         </div>
         <div id="ai-city-actions" class="popup-actions">
-          <button class="btn-primary" data-attack-all="${ai.id}">⚔️ Attack with Garrison</button>
-          <button class="btn-secondary" data-open-reports="true">📜 Reports</button>
+          <button class="btn-primary" data-attack-all="${ai.id}">⚔️ Attack</button>
+          <button class="btn-secondary" data-conquer-ai="${ai.id}">👑 Conquer (Colony Ship)</button>
         </div>
       </div>
     `;
@@ -920,6 +926,33 @@ export function createSenateUI(store, { onClose, showToast } = {}) {
     `;
   }
 
+  function renderColonySpotView(state, spotId) {
+    const spot = state.world?.colonySpots?.find((s) => s.id === spotId);
+    if (!spot) return;
+    const city = getActiveCity(state);
+    const hasShip = (city.units.colony_ship || 0) >= 1;
+    card.innerHTML = `
+      <div class="popup-header">
+        <div class="popup-title-wrap">
+          <span class="popup-icon">👑</span>
+          <div>
+            <h2 class="popup-title">${spot.name}</h2>
+            <div class="popup-subtitle">Unclaimed Colony Site</div>
+          </div>
+        </div>
+        <button class="btn-close" data-close="true" aria-label="Close">✕</button>
+      </div>
+      <div class="popup-body">
+        <p class="building-desc">Send a Colony Ship from your Harbor to found a brand-new Polis on this island and expand your empire.</p>
+        <div class="popup-actions">
+          <button class="btn-primary" data-found-spot="${spot.id}" ${hasShip ? "" : "disabled"}>
+            ${hasShip ? "👑 Found New City" : "Build a Colony Ship in Harbor first"}
+          </button>
+        </div>
+      </div>
+    `;
+  }
+
   function renderSenateView(city, now) {
     const senateLvl = city.buildings.senate?.level ?? 1;
     const pop = getPopulationStats(city);
@@ -976,6 +1009,16 @@ export function createSenateUI(store, { onClose, showToast } = {}) {
         <button class="btn-close" data-close="true" aria-label="Close">✕</button>
       </div>
       <div class="popup-body">
+        ${(() => {
+          const allCities = Object.values(store.getState().cities);
+          if (allCities.length <= 1) return "";
+          return `<div class="queue-section">
+            <div class="section-label">Your Empire Cities (${allCities.length})</div>
+            <div class="roster-strip">
+              ${allCities.map((c) => `<button class="btn-train" data-switch-city="${c.id}" ${c.id === city.id ? "disabled" : ""}>🏝️ ${c.name}</button>`).join("")}
+            </div>
+          </div>`;
+        })()}
         ${renderBuildQueueSection(city, now)}
         <div class="section-label">Island Buildings</div>
         <div class="senate-list">${rowsHtml}</div>
@@ -1006,6 +1049,8 @@ export function createSenateUI(store, { onClose, showToast } = {}) {
       renderMarketView(city, activeMode.tab, now);
     } else if (activeMode.kind === "social") {
       renderSocialView(state, activeMode.tab);
+    } else if (activeMode.kind === "colonySpot") {
+      renderColonySpotView(state, activeMode.spotId);
     } else {
       renderBuildingView(city, activeMode.buildingId, now);
     }
@@ -1078,6 +1123,33 @@ export function createSenateUI(store, { onClose, showToast } = {}) {
     }
     if (e.target.closest("[data-open-reports]")) {
       openReports();
+      return;
+    }
+    const swBtn = e.target.closest("[data-switch-city]");
+    if (swBtn) {
+      const r = store.dispatch({ type: "switchCity", cityId: swBtn.getAttribute("data-switch-city") });
+      if (r.ok) showToast?.(`🏝️ Switched to ${r.city.name}`);
+      render(store.getState());
+      return;
+    }
+    const foundBtn = e.target.closest("[data-found-spot]");
+    if (foundBtn) {
+      const r = store.dispatch({ type: "foundCity", spotId: foundBtn.getAttribute("data-found-spot") });
+      showToast?.(r.ok ? `👑 Colony Ship sailing! Arrives in ${r.travelSec}s.` : r.error);
+      if (r.ok) openReports();
+      return;
+    }
+    const conqBtn = e.target.closest("[data-conquer-ai]");
+    if (conqBtn) {
+      const targetId = conqBtn.getAttribute("data-conquer-ai");
+      const city = getActiveCity(store.getState());
+      const units = {};
+      for (const [id, c] of Object.entries(city.units || {})) {
+        if (c > 0 && id !== "colony_ship") units[id] = c;
+      }
+      const r = store.dispatch({ type: "conquerCity", targetId, units });
+      showToast?.(r.ok ? `👑 Conquest fleet sailing! Arrives in ${r.travelSec}s.` : r.error);
+      if (r.ok) openReports();
       return;
     }
     const atkBtn = e.target.closest("[data-attack-all]");

@@ -1222,6 +1222,11 @@ export function createSenateUI(store, { onClose, showToast, onGuideQuest, onSele
           <button class="btn-primary" data-attack-all="${ai.id}">⚔️ Attack</button>
           <button class="btn-secondary" data-support-target="${ai.id}">🛡️ Support</button>
           ${isHuman ? `<button class="btn-secondary" data-pvp-trade="${ai.id}">⚖️ Send 50 Wood</button>` : `<button class="btn-secondary" data-conquer-ai="${ai.id}">👑 Conquer</button>`}
+          <div class="spy-box" style="flex-basis:100%;margin-top:6px">
+            <label style="font-size:12px">🕵️ Spy silver (Cave: 🪙 ${city.caveSilver || 0})</label>
+            <input id="spy-silver" type="number" min="50" step="50" value="300" style="width:80px" />
+            <button class="btn-secondary" data-spy-target="${ai.id}">🕵️ Send Spy</button>
+          </div>
         </div>
       </div>
     `;
@@ -1267,7 +1272,16 @@ export function createSenateUI(store, { onClose, showToast, onGuideQuest, onSele
         ? `<p class="building-desc">No battle reports yet. Open the World Map and attack an AI city!</p>`
         : reps
             .map(
-              (r) => `
+              (r) => r.isSpyReport ? `
+              <div class="unit-card spy-report">
+                <div class="unit-card-top"><div class="senate-row-name">${r.success ? "🕵️ Espionage succeeded" : "🚨 Espionage failed"}: ${r.defenderName}</div><span class="senate-row-lvl">${r.chance}% chance</span></div>
+                <div class="senate-row-effect">
+                  Spent 🪙 ${r.spent} vs Cave 🪙 ${r.defenderCaveSilver}.
+                  ${r.success ? `<div><b>Troops:</b> ${Object.entries(r.units || {}).filter(([, c]) => c > 0).map(([u, c]) => `${c} ${UNIT_DEFS[u]?.name || u}`).join(", ") || "none"}</div>
+                  <div><b>Buildings:</b> ${Object.entries(r.buildings || {}).map(([b, l]) => `${b} ${l}`).join(", ")}</div>
+                  <div><b>Resources:</b> 🪵${r.resources.wood} 🪨${r.resources.stone} 🪙${r.resources.silver}</div>` : `<div>Your spy was caught. The defender has been alerted.</div>`}
+                </div>
+              </div>` : `
               <div class="unit-card">
                 <div class="unit-card-top">
                   <div class="senate-row-name">${r.attackerWon ? "🏆 Victory" : "💀 Defeat"}: ${r.attackerName} vs ${r.defenderName}</div>
@@ -1703,6 +1717,14 @@ export function createSenateUI(store, { onClose, showToast, onGuideQuest, onSele
       showToast?.(r.ok ? `👑 Colony Ship sailing! Arrives in ${r.travelSec}s.` : r.error);
       if (r.ok) { close(); onMovementStarted?.(r); }
       if (r.ok) openReports();
+      return;
+    }
+    const spyBtn = e.target.closest("[data-spy-target]");
+    if (spyBtn) {
+      const silver = Number(document.getElementById("spy-silver")?.value || 0);
+      const r = store.dispatch({ type: "spy", targetId: spyBtn.getAttribute("data-spy-target"), silver });
+      showToast?.(r.ok ? `🕵️ Spy sent. Report in ${r.travelSec}s.` : r.error);
+      if (r.ok) render(store.getState(), Date.now(), { force: true });
       return;
     }
     const conqBtn = e.target.closest("[data-conquer-ai]");

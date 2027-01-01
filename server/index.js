@@ -1,3 +1,4 @@
+import { resolveSpyMission, SPY_RULES } from "../js/game/espionage.js";
 import { landmarkTravelSec, landmarkDefenseMods } from "../js/game/landmarks.js";
 import { buildServerRankings } from "../js/game/rankings.js";
 import { createInitialWondersState, donateToWonder, migrateWonders } from "../js/game/wonders.js";
@@ -338,6 +339,14 @@ function tickPvpMovements(now) {
       changed = true;
       const attEntry = findPlayerCityById(mv.fromCityId);
       const defEntry = findPlayerCityById(mv.toCityId);
+      if (mv.kind === "pvpSpy" && attEntry && defEntry) {
+        const rep = resolveSpyMission(attEntry.state, { spent: mv.silver, attackerName: `${mv.fromName} (${mv.fromPlayer})`, attackerCity: attEntry.city, target: defEntry.city, targetName: `${mv.toName} (${mv.toPlayer})`, targetOwner: mv.toPlayer, now });
+        attEntry.state.reports.unshift(rep);
+        if (!rep.success) {
+          defEntry.state.reports.unshift({ id: rep.id + "_alert", type: "spy", isSpyReport: true, alert: true, success: false, at: now, timestamp: now, attackerName: `${mv.fromName} (${mv.fromPlayer})`, defenderName: mv.toName, spent: 0, defenderCaveSilver: rep.defenderCaveSilver, chance: rep.chance, attackerWon: true, note: "A foreign spy was caught in your city." });
+        }
+        continue;
+      }
       if (mv.kind === "pvpSupport" && defEntry) {
         db.pvpSupport.push({
           id: `psup_${now}_${Math.floor(Math.random() * 999)}`,
@@ -452,6 +461,22 @@ function handlePlayerAction(pName, action, now) {
       broadcastAllSnapshots();
     }
     return res;
+  }
+
+  if (action.type === "spy") {
+    const pvpTarget = findPlayerCityById(action.targetId);
+    if (pvpTarget && pvpTarget.playerName !== pName) {
+      if ((city.buildings.cave?.level ?? 0) < 1) return { ok: false, error: "Build a Cave to train spies" };
+      const silver = Math.floor(Number(action.silver) || 0);
+      if (silver < SPY_RULES.minSilver) return { ok: false, error: `Spend at least ${SPY_RULES.minSilver} silver` };
+      if ((city.caveSilver || 0) < silver) return { ok: false, error: "Not enough silver stored in the Cave" };
+      city.caveSilver -= silver;
+      const travelSec = Math.min(action.fastTestSec || 999, Math.max(6, computeTravelSec(city, pvpTarget.city, {})));
+      db.pvpMovements.push({ id: `pmv_spy_${now}_${Math.floor(Math.random() * 999)}`, kind: "pvpSpy", fromPlayer: pName, fromCityId: city.id, fromName: city.name, toPlayer: pvpTarget.playerName, toCityId: pvpTarget.city.id, toName: pvpTarget.city.name, silver, isSea: city.islandId !== pvpTarget.city.islandId, units: {}, departedAt: now, arrivesAt: now + travelSec * 1000, returning: false });
+      saveDb();
+      broadcastAllSnapshots();
+      return { ok: true, travelSec };
+    }
   }
 
   if (action.type === "sendAttack" || action.type === "sendSupport") {

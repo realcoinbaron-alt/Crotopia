@@ -5,6 +5,7 @@ import { createInitialWondersState, donateToWonder, tickWonders, migrateWonders,
  */
 
 import { BUILDING_DEFS, BUILDING_ORDER } from "./data/buildings.js";
+import { resolveSpyMission, SPY_RULES } from "./espionage.js";
 import { landmarkTravelSec, landmarkDefenseMods, ensureLandmarks, tickLandmarks, startLandmark, upgradeLandmark, demolishLandmark, holdFestival, landmarkLevel, bestLandmarkLevel } from "./landmarks.js";
 import { LANDMARK_DEFS } from "./data/landmarks.js";
 import { UNIT_DEFS, createEmptyUnits } from "./data/units.js";
@@ -395,6 +396,16 @@ export function tickState(state, now = Date.now(), options = {}) {
       continue;
     }
     if (!mv.returning && mv.arrivesAt <= now) {
+      if (mv.kind === "spy") {
+        const origin = state.cities[mv.fromCityId];
+        const target = state.world?.aiCities?.[mv.targetId];
+        if (origin && target) {
+          const rep = resolveSpyMission(state, { spent: mv.silver, attackerName: origin.name, attackerCity: origin, target, targetName: target.name, targetOwner: target.owner || "AI", now });
+          state.reports.unshift(rep);
+          newReports.push(rep);
+        }
+        continue;
+      }
       if (mv.kind === "attack") {
         const origin = state.cities[mv.fromCityId];
         const target = state.world?.aiCities?.[mv.targetId];
@@ -934,6 +945,19 @@ export function applyAction(state, action, now = Date.now()) {
       cursor = item.finishesAt;
     }
     return { ok: true, removed };
+  }
+
+  if (action.type === "spy") {
+    if ((city.buildings.cave?.level ?? 0) < 1) return { ok: false, error: "Build a Cave to train spies" };
+    const silver = Math.floor(Number(action.silver) || 0);
+    if (silver < SPY_RULES.minSilver) return { ok: false, error: `Spend at least ${SPY_RULES.minSilver} silver` };
+    if ((city.caveSilver || 0) < silver) return { ok: false, error: "Not enough silver stored in the Cave" };
+    const target = state.world?.aiCities?.[action.targetId];
+    if (!target) return { ok: false, error: "Unknown target city" };
+    city.caveSilver -= silver;
+    const travelSec = Math.max(6, computeTravelSec(city, target, {}));
+    state.movements.push({ id: `mv_spy_${now}_${randomInt(state, 100, 999)}`, kind: "spy", fromCityId: city.id, targetId: target.id, toName: target.name, fromName: city.name, units: {}, silver, startedAt: now, arrivesAt: now + travelSec * 1000, isSea: city.islandId !== target.islandId });
+    return { ok: true, travelSec };
   }
 
   if (action.type === "storeCaveSilver") {

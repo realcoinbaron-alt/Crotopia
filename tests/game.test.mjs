@@ -82,8 +82,9 @@ test("Farming Villages, Combat, Social, and Conquest + Multi-City flow end-to-en
   const city = getActiveCity(s);
 
   // Village demand & trade
+  assert.equal(applyAction(s, { type: "unlockVillage", villageId: "v_delos_1" }, t0).ok, true);
   assert.equal(applyAction(s, { type: "villageDemand", villageId: "v_delos_1" }, t0).ok, true);
-  assert.equal(applyAction(s, { type: "villageTrade", villageId: "v_delos_2", give: "wood", receive: "silver", amount: 50 }, t0).ok, true);
+  assert.equal(applyAction(s, { type: "villageTrade", villageId: "v_delos_1", amount: 50 }, t0).ok, true);
 
   // Alliance, chat, PM, market trade
   assert.equal(applyAction(s, { type: "createAlliance", name: "Cronos", tag: "CRO" }, t0).ok, true);
@@ -106,7 +107,7 @@ test("Farming Villages, Combat, Social, and Conquest + Multi-City flow end-to-en
 
   // Colony founding + switching cities
   city.units.colony_ship = 1;
-  const fnd = applyAction(s, { type: "foundCity", spotId: "spot_santorini", name: "Santorini Polis" }, t0 + 900000);
+  const fnd = applyAction(s, { type: "foundCity", spotId: "spot_santorini_1", name: "Santorini Polis" }, t0 + 900000);
   assert.equal(fnd.ok, true);
   tickState(s, t0 + 900000 + 6000000);
   const cityIds = Object.keys(s.cities);
@@ -138,10 +139,12 @@ test("Support movements station troops and Recall returns them safely", () => {
   assert.equal(city.units.hoplite, 10);
 });
 
-test("Home-island village raid resolves deterministically, updates quest stats, and has 28 dense islands", () => {
+test("Home-island village raid resolves deterministically, updates quest stats, and has 14 large islands with 6 villages & 12 spots each", () => {
   const t0 = 1700000000000;
   const s = createInitialState(t0);
-  assert.ok(s.world.islands.length >= 28);
+  assert.ok(s.world.islands.length >= 14);
+  assert.equal(s.world.villages.length, s.world.islands.length * 6);
+  assert.equal(s.world.colonySpots.length, s.world.islands.length * 12);
   const city = getActiveCity(s);
   city.units.hoplite = 8;
 

@@ -1,71 +1,221 @@
 /**
- * Pure Aegean World Map state generator & helpers (18 named Greek islands).
+ * Pure Aegean World Map state generator & helpers (14 large Greek islands).
+ * Each island has:
+ *   - 3-4x larger area with organic coastline contour (bays, headlands, beaches, inland valleys)
+ *   - Exactly 6 farming villages placed INLAND, each with 1 unique randomized resource trade
+ *   - Exactly 12 coastal city spots evenly placed along the shoreline with pier headings
  * Zero DOM / Three.js dependencies — runs identically on Node server & browser.
  */
+import { VILLAGE_TRADE_PAIRS, VILLAGES_PER_ISLAND, CITY_SPOTS_PER_ISLAND } from "./data/villages.js";
 
 export const ISLAND_DEFS = [
-  { id: "isl_delos", name: "Delos", x: 0, z: 0, radius: 7.8, peak: 3.1, seed: 11 },
-  { id: "isl_naxos", name: "Naxos", x: 22, z: 6, radius: 8.6, peak: 3.8, seed: 23 },
-  { id: "isl_paros", name: "Paros", x: -20, z: 10, radius: 7.4, peak: 2.9, seed: 37 },
-  { id: "isl_mykonos", name: "Mykonos", x: 14, z: -18, radius: 6.9, peak: 2.6, seed: 41 },
-  { id: "isl_santorini", name: "Santorini", x: -6, z: 26, radius: 7.9, peak: 3.6, seed: 53 },
-  { id: "isl_rhodes", name: "Rhodes", x: 34, z: 26, radius: 8.8, peak: 3.9, seed: 67 },
-  { id: "isl_lesbos", name: "Lesbos", x: -26, z: -18, radius: 8.0, peak: 3.4, seed: 71 },
-  { id: "isl_chios", name: "Chios", x: -35, z: -1, radius: 7.2, peak: 3.0, seed: 83 },
-  { id: "isl_samos", name: "Samos", x: 36, z: -14, radius: 7.6, peak: 3.3, seed: 97 },
-  // 9 additional Aegean islands so the sea chart feels rich and alive
-  { id: "isl_syros", name: "Syros", x: -10, z: -14, radius: 5.8, peak: 2.4, seed: 109 },
-  { id: "isl_tinos", name: "Tinos", x: 4, z: -30, radius: 6.4, peak: 2.8, seed: 127 },
-  { id: "isl_andros", name: "Andros", x: -15, z: -33, radius: 7.1, peak: 3.2, seed: 139 },
-  { id: "isl_milos", name: "Milos", x: -26, z: 27, radius: 6.6, peak: 2.7, seed: 149 },
-  { id: "isl_kos", name: "Kos", x: 44, z: 8, radius: 6.8, peak: 2.9, seed: 163 },
-  { id: "isl_crete", name: "Crete", x: 14, z: 40, radius: 10.2, peak: 4.5, seed: 179 },
-  { id: "isl_lemnos", name: "Lemnos", x: -42, z: -22, radius: 6.7, peak: 2.6, seed: 191 },
-  { id: "isl_ikaria", name: "Ikaria", x: 26, z: -32, radius: 6.2, peak: 3.1, seed: 211 },
-  { id: "isl_karpathos", name: "Karpathos", x: -40, z: 18, radius: 6.3, peak: 2.9, seed: 223 },
-  // Dense inner & mid-Aegean islets so default zoom always frames a rich archipelago
-  { id: "isl_rineia", name: "Rineia", x: -10, z: 12, radius: 5.2, peak: 2.2, seed: 233 },
-  { id: "isl_antiparos", name: "Antiparos", x: -13, z: 22, radius: 5.0, peak: 2.1, seed: 241 },
-  { id: "isl_ios", name: "Ios", x: 10, z: 22, radius: 6.1, peak: 2.7, seed: 251 },
-  { id: "isl_amorgos", name: "Amorgos", x: 24, z: 20, radius: 5.9, peak: 2.9, seed: 257 },
-  { id: "isl_serifos", name: "Serifos", x: -24, z: -4, radius: 5.4, peak: 2.5, seed: 263 },
-  { id: "isl_sifnos", name: "Sifnos", x: -32, z: 12, radius: 5.6, peak: 2.4, seed: 269 },
-  { id: "isl_kea", name: "Kea", x: -22, z: -28, radius: 5.5, peak: 2.5, seed: 271 },
-  { id: "isl_patmos", name: "Patmos", x: 26, z: -8, radius: 5.3, peak: 2.4, seed: 277 },
-  { id: "isl_leros", name: "Leros", x: 35, z: -1, radius: 5.4, peak: 2.5, seed: 281 },
-  { id: "isl_folegandros", name: "Folegandros", x: 3, z: 14, radius: 4.8, peak: 2.1, seed: 283 },
+  { id: "isl_delos", name: "Delos", x: 0, z: 0, radius: 15.5, peak: 4.8, seed: 11 },
+  { id: "isl_naxos", name: "Naxos", x: 48, z: 12, radius: 17.2, peak: 5.6, seed: 23 },
+  { id: "isl_paros", name: "Paros", x: -46, z: 18, radius: 15.2, peak: 4.6, seed: 37 },
+  { id: "isl_mykonos", name: "Mykonos", x: 32, z: -42, radius: 14.5, peak: 4.3, seed: 41 },
+  { id: "isl_santorini", name: "Santorini", x: -12, z: 54, radius: 16.0, peak: 5.4, seed: 53 },
+  { id: "isl_rhodes", name: "Rhodes", x: 76, z: 56, radius: 17.6, peak: 5.8, seed: 67 },
+  { id: "isl_lesbos", name: "Lesbos", x: -58, z: -40, radius: 16.4, peak: 5.1, seed: 71 },
+  { id: "isl_chios", name: "Chios", x: -82, z: -2, radius: 15.0, peak: 4.7, seed: 83 },
+  { id: "isl_samos", name: "Samos", x: 80, z: -30, radius: 15.6, peak: 5.0, seed: 97 },
+  { id: "isl_syros", name: "Syros", x: -20, z: -36, radius: 13.8, peak: 4.2, seed: 109 },
+  { id: "isl_tinos", name: "Tinos", x: 8, z: -72, radius: 14.4, peak: 4.5, seed: 127 },
+  { id: "isl_milos", name: "Milos", x: -58, z: 62, radius: 14.8, peak: 4.4, seed: 149 },
+  { id: "isl_kos", name: "Kos", x: 96, z: 18, radius: 14.6, peak: 4.5, seed: 163 },
+  { id: "isl_crete", name: "Crete", x: 34, z: 88, radius: 19.0, peak: 6.2, seed: 179 },
 ];
 
 export const REEF_DEFS = [
-  { x: 10, z: 12, scale: 1.3 },
-  { x: -11, z: 14, scale: 1.1 },
-  { x: 11, z: -6, scale: 1.2 },
-  { x: -14, z: -3, scale: 1.0 },
-  { x: 25, z: -4, scale: 1.4 },
-  { x: -28, z: 14, scale: 1.2 },
-  { x: 6, z: 24, scale: 1.1 },
-  { x: 24, z: 22, scale: 1.3 },
-  { x: -3, z: -24, scale: 1.2 },
-  { x: 32, z: 3, scale: 1.0 },
+  { x: 24, z: 24, scale: 2.0 },
+  { x: -24, z: 28, scale: 1.8 },
+  { x: 22, z: -18, scale: 1.9 },
+  { x: -32, z: -10, scale: 1.7 },
+  { x: 56, z: -12, scale: 2.1 },
+  { x: -64, z: 34, scale: 1.9 },
+  { x: 14, z: 54, scale: 1.8 },
+  { x: 54, z: 48, scale: 2.0 },
+  { x: -8, z: -56, scale: 1.9 },
+  { x: 70, z: 6, scale: 1.7 },
 ];
+
+const VILLAGE_NAME_PREFIXES = [
+  "Olympos", "Kynthos", "Inopos", "Filoti", "Apollonas", "Naoussa",
+  "Lefkes", "Ano Mera", "Oia", "Pyrgos", "Lindos", "Molyvos",
+  "Kampos", "Kokkari", "Vathi", "Plaka", "Phaistos", "Gortyn",
+  "Marathi", "Marpissa", "Aliki", "Chora", "Kamares", "Kastro",
+];
+
+const VILLAGE_NAME_SUFFIXES = [
+  "Hamlet", "Groves", "Orchards", "Terraces", "Springs", "Fields",
+  "Meadows", "Vineyards", "Hollow", "Farms", "Pastures", "Vale",
+];
+
+const BAY_NAMES = [
+  "North Cove", "Sun Bay", "Marble Pier", "East Landing", "Aegean Quay", "Olive Beach",
+  "South Haven", "Golden Shore", "West Inlet", "Cypress Point", "Harbor Cove", "Lighthouse Bay",
+];
+
+function seededRng(seed) {
+  let s = (seed * 2654435761) >>> 0;
+  return () => {
+    s = (s * 1664525 + 1013904223) >>> 0;
+    return s / 4294967296;
+  };
+}
+
+/**
+ * Deterministic organic coastline radius multiplier for an island at polar angle `ang`.
+ * Shared between pure world placement (coastal spots & inland villages) and 3D terrain mesh!
+ */
+export function getIslandCoastRadius(isl, ang) {
+  const s = isl.seed || 11;
+  const warp =
+    1 +
+    Math.sin(ang * 2 + s * 0.7) * 0.13 +
+    Math.cos(ang * 3 - s * 1.1) * 0.09 +
+    Math.sin(ang * 5 + s * 0.4) * 0.04;
+  return isl.radius * warp;
+}
+
+/**
+ * Deterministic island terrain height at local offset (lx, lz) from island center.
+ * Produces natural beaches, a buildable coastal shelf, inland valley for 6 villages, and hills/peaks.
+ */
+export function sampleIslandHeight(isl, lx, lz) {
+  const dist = Math.hypot(lx, lz);
+  const ang = Math.atan2(lz, lx);
+  const coastR = getIslandCoastRadius(isl, ang);
+  const t = dist / Math.max(1, coastR);
+  if (t >= 1.18) return -3.2;
+
+  const s = isl.seed || 11;
+  // Gentle coastal beach shelf around t = 0.78..0.98, rising into inland hills & ridge
+  let h = 0;
+  if (t < 1.0) {
+    const shoreFade = Math.pow(Math.max(0, 1 - t), 0.75);
+    const valleyDip = Math.exp(-Math.pow((t - 0.42) / 0.18, 2)) * 0.45;
+    const ridge = Math.sin(lx * 0.24 + s) * Math.cos(lz * 0.24 - s * 0.5) * 0.85;
+    const peakBoost = Math.exp(-Math.pow(t / 0.28, 2)) * isl.peak * 0.55;
+    h = 0.28 + shoreFade * (isl.peak * 0.52) + peakBoost - valleyDip + ridge * Math.max(0, 1 - t * 1.05);
+  } else {
+    // Shallow turquoise shelf sloping under water
+    h = 0.28 - (t - 1.0) * 19.0;
+  }
+  return h;
+}
+
+/** Deterministically builds the 6 inland farming villages for one island, each with 1 unique trade pair. */
+export function generateIslandVillages(isl) {
+  const rand = seededRng(isl.seed * 97 + 13);
+  const pairs = VILLAGE_TRADE_PAIRS.map((p) => ({ ...p }));
+  // Deterministic Fisher-Yates shuffle so all 6 trades are unique on the island
+  for (let i = pairs.length - 1; i > 0; i--) {
+    const j = Math.floor(rand() * (i + 1));
+    [pairs[i], pairs[j]] = [pairs[j], pairs[i]];
+  }
+
+  const baseAngle = rand() * Math.PI * 2;
+  const villages = [];
+  for (let i = 0; i < VILLAGES_PER_ISLAND; i++) {
+    const ang = baseAngle + (i / VILLAGES_PER_ISLAND) * Math.PI * 2 + (rand() - 0.5) * 0.24;
+    const coastR = getIslandCoastRadius(isl, ang);
+    // Strictly INLAND (32% to 52% of coastline radius)
+    const r = coastR * (0.34 + rand() * 0.16);
+    const x = Math.round((isl.x + Math.cos(ang) * r) * 100) / 100;
+    const z = Math.round((isl.z + Math.sin(ang) * r) * 100) / 100;
+    const pref = VILLAGE_NAME_PREFIXES[(isl.seed + i * 3) % VILLAGE_NAME_PREFIXES.length];
+    const suff = VILLAGE_NAME_SUFFIXES[(isl.seed + i * 5) % VILLAGE_NAME_SUFFIXES.length];
+    const ratioBonus = Math.round((rand() * 0.1) * 100) / 100; // +0.00..+0.10 variety
+    villages.push({
+      id: `v_${isl.id.replace("isl_", "")}_${i + 1}`,
+      islandId: isl.id,
+      slotIndex: i,
+      name: `${pref} ${suff}`,
+      x,
+      z,
+      mood: 88 + Math.floor(rand() * 10),
+      level: 1,
+      cooldownUntil: 0,
+      owner: null,
+      defenders: isl.id === "isl_delos" ? 0 : 2,
+      trade: {
+        give: pairs[i].give,
+        receive: pairs[i].receive,
+        ratioBonus,
+      },
+      upgrade: null,
+    });
+  }
+  return villages;
+}
+
+/** Deterministically builds the 12 coastal city spots around an island's shoreline. */
+export function generateIslandCitySpots(isl) {
+  const spots = [];
+  const startAngle = ((isl.seed % 12) / 12) * Math.PI * 2;
+  for (let i = 0; i < CITY_SPOTS_PER_ISLAND; i++) {
+    const ang = startAngle + (i / CITY_SPOTS_PER_ISLAND) * Math.PI * 2;
+    const coastR = getIslandCoastRadius(isl, ang);
+    // Right near the coast (84% of coastline radius) with outward sea angle for the pier
+    const r = coastR * 0.84;
+    const x = Math.round((isl.x + Math.cos(ang) * r) * 100) / 100;
+    const z = Math.round((isl.z + Math.sin(ang) * r) * 100) / 100;
+    spots.push({
+      id: `spot_${isl.id.replace("isl_", "")}_${i + 1}`,
+      islandId: isl.id,
+      slotIndex: i,
+      name: `${isl.name} ${BAY_NAMES[i % BAY_NAMES.length]}`,
+      x,
+      z,
+      coastAngle: Math.round(ang * 1000) / 1000,
+      claimedBy: null,
+    });
+  }
+  return spots;
+}
+
+/** Finds the nearest unclaimed coastal spot on an island (or any island if islandId is null). */
+export function findNearestEmptySpot(world, islandId, x = 0, z = 0) {
+  const spots = (world?.colonySpots || []).filter(
+    (s) => !s.claimedBy && (!islandId || s.islandId === islandId)
+  );
+  if (!spots.length) return null;
+  spots.sort((a, b) => Math.hypot(a.x - x, a.z - z) - Math.hypot(b.x - x, b.z - z));
+  return spots[0];
+}
 
 export function createInitialWorld(now = Date.now()) {
   const islands = ISLAND_DEFS.map((isl) => ({ ...isl }));
+  const villages = [];
+  const colonySpots = [];
 
-  const villages = [
-    { id: "v_delos_1", islandId: "isl_delos", name: "Olympos Hamlet", x: -3.6, z: -3.0, mood: 90, level: 1, cooldownUntil: 0, owner: "self", defenders: 0 },
-    { id: "v_delos_2", islandId: "isl_delos", name: "Kynthos Groves", x: 3.8, z: -2.2, mood: 85, level: 1, cooldownUntil: 0, owner: "self", defenders: 0 },
-    { id: "v_delos_3", islandId: "isl_delos", name: "Aegean Fishery", x: 0.4, z: 4.1, mood: 95, level: 2, cooldownUntil: 0, owner: null, defenders: 0 },
-    { id: "v_naxos_1", islandId: "isl_naxos", name: "Apollonas Village", x: 19.6, z: 3.2, mood: 80, level: 2, cooldownUntil: 0, owner: "ai_corinth", defenders: 3 },
-    { id: "v_naxos_2", islandId: "isl_naxos", name: "Filoti Orchards", x: 25.0, z: 8.4, mood: 88, level: 1, cooldownUntil: 0, owner: "ai_corinth", defenders: 3 },
-    { id: "v_paros_1", islandId: "isl_paros", name: "Naoussa Quay", x: -22.2, z: 8.0, mood: 85, level: 2, cooldownUntil: 0, owner: null, defenders: 2 },
-    { id: "v_mykonos_1", islandId: "isl_mykonos", name: "Ano Mera", x: 15.8, z: -16.2, mood: 90, level: 1, cooldownUntil: 0, owner: null, defenders: 2 },
-    { id: "v_santorini_1", islandId: "isl_santorini", name: "Oia Cliffs", x: -7.5, z: 24.2, mood: 85, level: 2, cooldownUntil: 0, owner: null, defenders: 2 },
-    { id: "v_syros_1", islandId: "isl_syros", name: "Ermoupoli", x: -10.8, z: -12.6, mood: 92, level: 1, cooldownUntil: 0, owner: null, defenders: 2 },
-    { id: "v_crete_1", islandId: "isl_crete", name: "Phaistos Farms", x: 10.5, z: 38.5, mood: 88, level: 3, cooldownUntil: 0, owner: "ai_knossos", defenders: 3 },
-    { id: "v_kos_1", islandId: "isl_kos", name: "Asklepion", x: 43.2, z: 6.4, mood: 86, level: 2, cooldownUntil: 0, owner: null, defenders: 2 },
-    { id: "v_milos_1", islandId: "isl_milos", name: "Plaka Ridge", x: -27.2, z: 25.6, mood: 84, level: 2, cooldownUntil: 0, owner: null, defenders: 2 },
-  ];
+  for (const isl of islands) {
+    villages.push(...generateIslandVillages(isl));
+    colonySpots.push(...generateIslandCitySpots(isl));
+  }
+
+  // Helper to claim a coastal spot for an AI city (returns its x, z, spotId)
+  const claimSpotFor = (islandId, slotIdx, ownerId) => {
+    const spot = colonySpots.find((s) => s.islandId === islandId && s.slotIndex === slotIdx)
+      || colonySpots.find((s) => s.islandId === islandId && !s.claimedBy);
+    if (!spot) return { x: 0, z: 0, spotId: null };
+    spot.claimedBy = ownerId;
+    return { x: spot.x, z: spot.z, spotId: spot.id };
+  };
+
+  // Reserve Delos slot 0 for the player's starting city
+  const starterSpot = colonySpots.find((s) => s.islandId === "isl_delos" && s.slotIndex === 0);
+  if (starterSpot) starterSpot.claimedBy = "self";
+
+  const pBandit = claimSpotFor("isl_delos", 4, "ai_bandit_hold");
+  const pSparta = claimSpotFor("isl_delos", 8, "ai_sparta");
+  const pCorinth = claimSpotFor("isl_naxos", 2, "ai_corinth");
+  const pThebes = claimSpotFor("isl_paros", 3, "ai_thebes");
+  const pAthens = claimSpotFor("isl_mykonos", 1, "ai_athens");
+  const pRhodes = claimSpotFor("isl_rhodes", 5, "ai_rhodes");
+  const pLesbos = claimSpotFor("isl_lesbos", 2, "ai_lesbos");
+  const pKnossos = claimSpotFor("isl_crete", 4, "ai_knossos");
+  const pTinos = claimSpotFor("isl_tinos", 6, "ai_tinos");
 
   const aiCities = {
     ai_bandit_hold: {
@@ -74,8 +224,7 @@ export function createInitialWorld(now = Date.now()) {
       owner: "Training Camp",
       allianceId: null,
       islandId: "isl_delos",
-      x: -3.2,
-      z: -2.4,
+      ...pBandit,
       wallLevel: 0,
       points: 120,
       isTrainingOutpost: true,
@@ -89,8 +238,7 @@ export function createInitialWorld(now = Date.now()) {
       owner: "Leonidas (AI)",
       allianceId: "al_spartan",
       islandId: "isl_delos",
-      x: 3.1,
-      z: 2.7,
+      ...pSparta,
       wallLevel: 1,
       points: 420,
       resources: { wood: 450, stone: 420, silver: 380 },
@@ -103,8 +251,7 @@ export function createInitialWorld(now = Date.now()) {
       owner: "Periander (AI)",
       allianceId: "al_aegean",
       islandId: "isl_naxos",
-      x: 22.5,
-      z: 5.5,
+      ...pCorinth,
       wallLevel: 2,
       points: 680,
       resources: { wood: 650, stone: 600, silver: 550 },
@@ -117,8 +264,7 @@ export function createInitialWorld(now = Date.now()) {
       owner: "Epaminondas (AI)",
       allianceId: "al_spartan",
       islandId: "isl_paros",
-      x: -18.5,
-      z: 11.4,
+      ...pThebes,
       wallLevel: 2,
       points: 590,
       resources: { wood: 520, stone: 580, silver: 480 },
@@ -131,8 +277,7 @@ export function createInitialWorld(now = Date.now()) {
       owner: "Pericles (AI)",
       allianceId: "al_delian",
       islandId: "isl_mykonos",
-      x: 12.6,
-      z: -19.2,
+      ...pAthens,
       wallLevel: 3,
       points: 890,
       resources: { wood: 820, stone: 790, silver: 910 },
@@ -145,8 +290,7 @@ export function createInitialWorld(now = Date.now()) {
       owner: "Diagoras (AI)",
       allianceId: "al_aegean",
       islandId: "isl_rhodes",
-      x: 33.5,
-      z: 25.0,
+      ...pRhodes,
       wallLevel: 3,
       points: 940,
       resources: { wood: 900, stone: 850, silver: 880 },
@@ -159,8 +303,7 @@ export function createInitialWorld(now = Date.now()) {
       owner: "Pittacus (AI)",
       allianceId: "al_delian",
       islandId: "isl_lesbos",
-      x: -25.0,
-      z: -17.5,
+      ...pLesbos,
       wallLevel: 1,
       points: 510,
       resources: { wood: 540, stone: 480, silver: 510 },
@@ -173,8 +316,7 @@ export function createInitialWorld(now = Date.now()) {
       owner: "Minos (AI)",
       allianceId: "al_aegean",
       islandId: "isl_crete",
-      x: 16.5,
-      z: 40.5,
+      ...pKnossos,
       wallLevel: 4,
       points: 1240,
       resources: { wood: 1100, stone: 1050, silver: 1200 },
@@ -187,8 +329,7 @@ export function createInitialWorld(now = Date.now()) {
       owner: "Nereus (AI)",
       allianceId: "al_delian",
       islandId: "isl_tinos",
-      x: 4.5,
-      z: -29.2,
+      ...pTinos,
       wallLevel: 2,
       points: 630,
       resources: { wood: 610, stone: 590, silver: 640 },
@@ -197,31 +338,61 @@ export function createInitialWorld(now = Date.now()) {
     },
   };
 
-  const villageSpots = [
-    { id: "vspot_delos", islandId: "isl_delos", name: "Delos Meadow", x: -4.6, z: 2.6, claimedBy: null },
-    { id: "vspot_naxos", islandId: "isl_naxos", name: "Naxos Terrace", x: 24.2, z: 3.4, claimedBy: null },
-    { id: "vspot_paros", islandId: "isl_paros", name: "Paros Hollow", x: -18.2, z: 12.4, claimedBy: null },
-    { id: "vspot_syros", islandId: "isl_syros", name: "Syros Slope", x: -8.6, z: -15.4, claimedBy: null },
-    { id: "vspot_mykonos", islandId: "isl_mykonos", name: "Mykonos Field", x: 12.2, z: -19.4, claimedBy: null },
-  ];
-
-  const colonySpots = [
-    { id: "spot_santorini", islandId: "isl_santorini", name: "Santorini Bay", x: -4.2, z: 27.5, claimedBy: null },
-    { id: "spot_chios", islandId: "isl_chios", name: "Chios Harbor", x: -34.2, z: -0.5, claimedBy: null },
-    { id: "spot_samos", islandId: "isl_samos", name: "Samos Cove", x: 35.5, z: -13.0, claimedBy: null },
-    { id: "spot_andros", islandId: "isl_andros", name: "Andros Bay", x: -14.5, z: -32.2, claimedBy: null },
-    { id: "spot_ikaria", islandId: "isl_ikaria", name: "Ikaria Haven", x: 25.6, z: -31.0, claimedBy: null },
-  ];
-
   return {
     islands,
     villages,
+    villageSpots: [], // Legacy empty-spot flow replaced by per-player Grepolis-style village unlocking
     aiCities,
     colonySpots,
-    villageSpots,
   };
 }
 
-export function getDistance(a, b) {
+export function createInitialSocial(now = Date.now()) {
+  return {
+    playerAllianceId: null,
+    alliances: {
+      al_delian: {
+        id: "al_delian",
+        name: "Delian League",
+        tag: "DEL",
+        description: "Maritime confederation of free Aegean poleis led by Athenai.",
+        members: ["Pericles (AI)", "Pittacus (AI)", "Nereus (AI)"],
+      },
+      al_spartan: {
+        id: "al_spartan",
+        name: "Peloponnesian Pact",
+        tag: "PEL",
+        description: "Iron phalanxes of New Sparta and Thebes.",
+        members: ["Leonidas (AI)", "Epaminondas (AI)"],
+      },
+      al_aegean: {
+        id: "al_aegean",
+        name: "Aegean Traders",
+        tag: "AEG",
+        description: "Wealthy merchant cities of Corinthia, Rhodes, and Knossos.",
+        members: ["Periander (AI)", "Diagoras (AI)", "Minos (AI)"],
+      },
+    },
+    allianceChat: [
+      { id: "chat_0", author: "Herald", text: "Join an alliance or found your own to coordinate attacks and support!", at: now },
+    ],
+    messages: [
+      {
+        id: "msg_welcome",
+        from: "Pericles (AI)",
+        subject: "Welcome to the Aegean",
+        body: "Greetings, Archon! Unlock the 6 inland farming villages on Delos (your first is free!) and trade with them to grow quickly.",
+        at: now,
+        read: false,
+      },
+    ],
+  };
+}
+
+export function distanceBetween(a, b) {
   return Math.hypot((a.x || 0) - (b.x || 0), (a.z || 0) - (b.z || 0));
+}
+
+export function getDistance(a, b) {
+  return Math.hypot((a?.x || 0) - (b?.x || 0), (a?.z || 0) - (b?.z || 0));
 }

@@ -63,12 +63,12 @@ export const QUEST_DEFS = [
   },
   {
     id: "q_claim_village",
-    title: "Claim a New Farming Village",
-    description: "Earn reputation by defeating enemy troops, then take over Aegean Fishery or found a village on an empty spot on your island.",
+    title: "Unlock a Farming Village",
+    description: "Open the World Map and unlock one of the 6 inland farming villages on your island — your first village is FREE!",
     check: (state) => (state.stats?.villagesClaimed ?? 0) >= 1,
-    progressText: (state) => `Villages claimed ${Math.min(1, state.stats?.villagesClaimed ?? 0)} / 1 · Reputation ${Math.floor(state.reputation || 0)}`,
+    progressText: (state) => `Villages unlocked ${Math.min(1, state.stats?.villagesClaimed ?? 0)} / 1`,
     reward: { wood: 180, stone: 160, silver: 150 },
-    guide: { view: "map", target: "village:v_delos_3", button: "[data-village-takeover]" },
+    guide: { view: "map", target: "village:v_delos_1", button: "[data-unlock-village]" },
   },
   {
     id: "q_read_report",

@@ -25,10 +25,10 @@ export function createCameraController(camera, domElement, { onTap, onZoomOutThr
   const MIN_PITCH = 0.42;
   const MAX_PITCH = 1.26;
   const MIN_DIST = 15;
-  const MAX_DIST = 78;
+  const MAX_DIST = 130;
   let glide = null; // { x, z, dist }
   let lastZoomTriggerAt = 0;
-  const PAN_LIMIT = 28;
+  const PAN_LIMIT = 115;
   const DAMPING = 7.5;
   const TAP_SLOP_PX = 10;
 

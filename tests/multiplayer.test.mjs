@@ -152,14 +152,17 @@ test("3-client shared-world PvP multiplayer: presence, alliance, support, PvP at
     await new Promise((r) => setTimeout(r, 200));
     assert.equal(c2.getState().world.villages.find((v) => v.id === "v_delos_1").level, 2, "Athena sees upgraded village level 2");
 
-    // Found village on vspot_delos (cost 14 rep) and verify all 3 clients see the new village
-    assert.ok((c1.getState().reputation || 0) >= 14, "Has enough rep to found: " + c1.getState().reputation);
+    // Unlock 2nd inland village on Delos via Grepolis-style resource unlock & verify unique trade
     {
-      c1.send({ type: "action", requestId: 62, action: { type: "foundVillage", spotId: "vspot_delos" } });
+      c1.send({ type: "action", requestId: 62, action: { type: "unlockVillage", villageId: "v_delos_2" } });
       await new Promise((r) => setTimeout(r, 200));
-      const fOk = c1.inbox.find((m) => m.requestId === 62);
-      assert.equal(fOk?.result?.ok, true, "CoinBaron founded village on vspot_delos");
-      assert.ok(c2.getState().world.villages.some((v) => v.id === "v_found_vspot_delos" && v.owner === "player:CoinBaron"), "Athena sees founded village");
+      const uOk = c1.inbox.find((m) => m.requestId === 62);
+      assert.equal(uOk?.result?.ok, true, "CoinBaron unlocked v_delos_2 with resources: " + JSON.stringify(uOk));
+      assert.equal(c1.getState().unlockedVillages.v_delos_2, true);
+      // Verify all 3 players spawned on coastal city spots
+      assert.ok(c1.getState().cities[c1.getState().activeCityId].spotId?.startsWith("spot_"), "CoinBaron spawned on a coastal spot");
+      assert.ok(c2.getState().cities[c2.getState().activeCityId].spotId?.startsWith("spot_"), "Athena spawned on a coastal spot");
+      assert.ok(c3.getState().cities[c3.getState().activeCityId].spotId?.startsWith("spot_"), "Leonidas spawned on a coastal spot");
     }
     // 4b. PvP Conquest: last-city protection, Colony Ship + siege, breakSiege, full conquest, and respawn
     const athenaCityId = c2.getState().activeCityId;
@@ -173,7 +176,7 @@ test("3-client shared-world PvP multiplayer: presence, alliance, support, PvP at
     c2.send({ type: "debugGrant", units: { colony_ship: 1, hoplite: 40 } });
     c1.send({ type: "debugGrant", units: { colony_ship: 2, transport: 5, hoplite: 40 }, researched: { conquest: true } });
     await new Promise((r) => setTimeout(r, 150));
-    c2.send({ type: "action", requestId: 71, action: { type: "foundCity", spotId: "spot_santorini", name: "Athena Outpost" } });
+    c2.send({ type: "action", requestId: 71, action: { type: "foundCity", spotId: "spot_santorini_1", name: "Athena Outpost" } });
     await new Promise((r) => setTimeout(r, 150));
     simNow += 6000000;
     c2.send({ type: "tickNow", now: simNow });

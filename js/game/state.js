@@ -15,7 +15,7 @@ import { UNIT_DEFS, createEmptyUnits } from "./data/units.js";
 import { RESEARCH_DEFS } from "./data/research.js";
 import { GOD_DEFS, MYTH_UNIT_DEFS, findSpell } from "./data/gods.js";
 import { nextRandom, randomInt } from "./rng.js";
-import { createInitialWorld } from "./world.js";
+import { createInitialWorld, findNearestEmptySpot } from "./world.js";
 import { computeTravelSec, getLandUnitCount, getTransportCapacity, resolveBattle, tickAiCities } from "./combat.js";
 import {
   applyProduction,
@@ -33,12 +33,12 @@ import {
   resolveCity,
 } from "./production.js";
 import { QUEST_DEFS, evaluateQuests } from "./quests.js";
-import { VILLAGE_MAX_LEVEL, getVillageLevelDef, getVillageUpgradeCost, getVillageClaimCost } from "./data/villages.js";
+import { VILLAGE_MAX_LEVEL, VILLAGE_UNLOCK_CONFIG, getVillageLevelDef, getVillageUpgradeCost, getVillageClaimCost, getVillageUnlockCost, getVillageTradeRatio } from "./data/villages.js";
 import { REPUTATION_FROM_KILLS } from "./data/reputation.js";
 
 export const STORAGE_KEY = "crotopia_state";
 export const LEGACY_STORAGE_KEY = "grepolis_polis_state_v1";
-export const STATE_VERSION = 19;
+export const STATE_VERSION = 20;
 export const MAX_BUILD_QUEUE = 2;
 export const MAX_RECRUIT_QUEUE = 4;
 
@@ -103,12 +103,21 @@ export function createInitialState(now = Date.now(), seed = 133742) {
     quests[q.id] = { completed: false, claimed: false };
   }
 
-  const primary = createCityState("city_1", "Crotopia");
+  const world = createInitialWorld(now);
+  const starterSpot = world.colonySpots.find((s) => s.islandId === "isl_delos" && s.slotIndex === 0) || world.colonySpots[0];
+  const primary = createCityState("city_1", "Crotopia", {
+    islandId: starterSpot?.islandId || "isl_delos",
+    x: starterSpot?.x ?? -1.5,
+    z: starterSpot?.z ?? 1.2,
+    spotId: starterSpot?.id || null,
+  });
+  primary.spotId = starterSpot?.id || null;
   const initState = {
     version: STATE_VERSION,
     rngSeed: seed >>> 0,
     playerName: "Archon",
     reputation: 0,
+    unlockedVillages: {},
     training: createInitialTrainingState(),
     boosters: createInitialBoostersState(),
     stories: createInitialStoriesState(),
@@ -120,7 +129,7 @@ export function createInitialState(now = Date.now(), seed = 133742) {
     lastTickAt: now,
     quests,
     stats: { demandedCount: 0, raidedCount: 0, reportsRead: 0, spellsCast: 0, aiAttacksSent: 0, attackFightPoints: 0, defenseFightPoints: 0 },
-    world: createInitialWorld(now),
+    world,
     movements: [],
     stationedSupport: [],
     reports: [],
@@ -219,41 +228,88 @@ export function migrate(raw, now = Date.now()) {
     }
   }
 
+  data.unlockedVillages = data.unlockedVillages && typeof data.unlockedVillages === "object" ? data.unlockedVillages : {};
   if (!data.world || !Array.isArray(data.world.islands)) {
     data.world = createInitialWorld(now);
   } else {
     const freshWorld = createInitialWorld(now);
-    const haveIsl = new Set(data.world.islands.map((i) => i.id));
-    for (const isl of freshWorld.islands) {
-      if (!haveIsl.has(isl.id)) data.world.islands.push(isl);
-      else {
-        const cur = data.world.islands.find((x) => x.id === isl.id);
-        if (cur && !cur.seed) { cur.seed = isl.seed; cur.peak = isl.peak; }
+    const oldVillagesById = new Map((data.world.villages || []).map((v) => [v.id, v]));
+    const oldOwnedIds = new Set((data.world.villages || []).filter((v) => v.owner === "self").map((v) => v.id));
+
+    if (oldVersion < 20) {
+      // v20 world rework: larger islands, 6 inland villages per island with unique trades, 12 coastal city spots
+      data.world.islands = freshWorld.islands;
+      data.world.villages = freshWorld.villages.map((fv) => {
+        const prev = oldVillagesById.get(fv.id);
+        if (prev) {
+          if (prev.owner === "self") data.unlockedVillages[fv.id] = true;
+          return {
+            ...fv,
+            level: Math.max(1, Math.min(VILLAGE_MAX_LEVEL, Math.floor(Number(prev.level) || 1))),
+            mood: Math.max(0, Math.min(100, Number(prev.mood) ?? fv.mood)),
+            cooldownUntil: prev.cooldownUntil || 0,
+            owner: prev.owner === "self" ? "self" : (prev.owner ?? fv.owner),
+            defenders: prev.owner === "self" ? 0 : (prev.defenders ?? fv.defenders),
+            upgrade: prev.upgrade || null,
+          };
+        }
+        return fv;
+      });
+      data.world.villageSpots = [];
+      // Reset colonySpots to the 12 coastal spots per island, keeping AI spots claimed
+      data.world.colonySpots = freshWorld.colonySpots.map((sp) => ({
+        ...sp,
+        claimedBy: sp.claimedBy === "self" ? null : sp.claimedBy,
+      }));
+      // Re-position AI cities onto their new coastal spots
+      data.world.aiCities = data.world.aiCities || {};
+      for (const [aid, fai] of Object.entries(freshWorld.aiCities)) {
+        if (data.world.aiCities[aid]) {
+          data.world.aiCities[aid].x = fai.x;
+          data.world.aiCities[aid].z = fai.z;
+          data.world.aiCities[aid].spotId = fai.spotId;
+        } else if (aid === TRAINING_OUTPOST_ID || oldVersion < 11) {
+          data.world.aiCities[aid] = fai;
+        }
+      }
+      // Migrate every existing player city to the nearest unclaimed coastal spot on its island
+      for (const city of Object.values(data.cities)) {
+        const islExists = data.world.islands.some((i) => i.id === city.islandId);
+        const targetIsl = islExists ? city.islandId : "isl_delos";
+        const spot = findNearestEmptySpot(data.world, targetIsl, city.x ?? 0, city.z ?? 0)
+          || findNearestEmptySpot(data.world, null, city.x ?? 0, city.z ?? 0);
+        if (spot) {
+          spot.claimedBy = "self";
+          city.islandId = spot.islandId;
+          city.x = spot.x;
+          city.z = spot.z;
+          city.spotId = spot.id;
+        }
+      }
+    } else {
+      const haveIsl = new Set(data.world.islands.map((i) => i.id));
+      for (const isl of freshWorld.islands) {
+        if (!haveIsl.has(isl.id)) data.world.islands.push(isl);
+      }
+      const haveV = new Set((data.world.villages || []).map((v) => v.id));
+      for (const v of freshWorld.villages) {
+        if (!haveV.has(v.id)) data.world.villages.push(v);
+      }
+      const freshVMap = new Map(freshWorld.villages.map((v) => [v.id, v]));
+      for (const v of data.world.villages || []) {
+        if (!v.trade && freshVMap.has(v.id)) v.trade = { ...freshVMap.get(v.id).trade };
+        if (v.owner === "self") data.unlockedVillages[v.id] = true;
+      }
+      const haveSp = new Set((data.world.colonySpots || []).map((s) => s.id));
+      for (const sp of freshWorld.colonySpots) {
+        if (!haveSp.has(sp.id)) data.world.colonySpots.push(sp);
+      }
+      data.world.aiCities = data.world.aiCities || {};
+      if (!data.world.aiCities[TRAINING_OUTPOST_ID] && freshWorld.aiCities[TRAINING_OUTPOST_ID]) {
+        data.world.aiCities[TRAINING_OUTPOST_ID] = freshWorld.aiCities[TRAINING_OUTPOST_ID];
       }
     }
-    const haveV = new Set((data.world.villages || []).map((v) => v.id));
-    for (const v of freshWorld.villages) {
-      if (!haveV.has(v.id)) data.world.villages.push(v);
-    }
-    if (!Array.isArray(data.world.villages)) data.world.villages = [];
-    if (!Array.isArray(data.world.villageSpots)) data.world.villageSpots = [];
-    const haveVS = new Set(data.world.villageSpots.map((sp) => sp.id));
-    for (const sp of freshWorld.villageSpots || []) {
-      if (!haveVS.has(sp.id)) data.world.villageSpots.push({ ...sp });
-    }
-    const haveSp = new Set((data.world.colonySpots || []).map((s) => s.id));
-    for (const sp of freshWorld.colonySpots) {
-      if (!haveSp.has(sp.id)) data.world.colonySpots.push(sp);
-    }
-    data.world.aiCities = data.world.aiCities || {};
-    if (!data.world.aiCities[TRAINING_OUTPOST_ID] && freshWorld.aiCities[TRAINING_OUTPOST_ID]) {
-      data.world.aiCities[TRAINING_OUTPOST_ID] = freshWorld.aiCities[TRAINING_OUTPOST_ID];
-    }
-    for (const [aid, ai] of Object.entries(freshWorld.aiCities)) {
-      if (!data.world.aiCities[aid] && data.version < 11) {
-        data.world.aiCities[aid] = ai;
-      }
-    }
+    for (const id of oldOwnedIds) data.unlockedVillages[id] = true;
   }
   const freshOwners = new Map(createInitialWorld(now).villages.map((v) => [v.id, v]));
   for (const v of data.world.villages || []) {
@@ -778,11 +834,20 @@ function pushRouteVisual(state, now, spec) {
 }
 
 export function controlsVillage(state, village) {
-  return Boolean(village) && village.owner === "self";
+  if (!village) return false;
+  return Boolean(state?.unlockedVillages?.[village.id] || village.owner === "self");
 }
 
 export function countControlledVillages(state) {
-  return (state.world?.villages || []).filter((v) => v.owner === "self").length;
+  return (state.world?.villages || []).filter((v) => controlsVillage(state, v)).length;
+}
+
+export function countUnlockedVillagesOnIsland(state, islandId) {
+  return (state.world?.villages || []).filter((v) => v.islandId === islandId && controlsVillage(state, v)).length;
+}
+
+export function villageUnlockCost(state, islandId) {
+  return getVillageUnlockCost(countUnlockedVillagesOnIsland(state, islandId));
 }
 
 export function villageClaimCost(state) {
@@ -794,8 +859,9 @@ export function ownsCityOnIsland(state, islandId) {
 }
 
 export function villageOwnerLabel(state, village) {
-  if (!village || village.owner == null) return "Unowned";
-  if (village.owner === "self") return "Yours";
+  if (!village) return "Locked";
+  if (controlsVillage(state, village)) return "Unlocked";
+  if (village.owner == null) return "Locked";
   const ai = state.world?.aiCities?.[village.owner];
   if (ai) return ai.name || ai.owner || "AI";
   if (String(village.owner).startsWith("player:")) return String(village.owner).slice(7);
@@ -1335,6 +1401,48 @@ export function applyAction(state, action, now = Date.now()) {
     return { ok: true, village: v, upgrade: v.upgrade };
   }
 
+  if (action.type === "unlockVillage") {
+    const v = state.world?.villages?.find((x) => x.id === action.villageId);
+    if (!v) return { ok: false, error: "Unknown farming village" };
+    if (controlsVillage(state, v)) return { ok: false, error: "You have already unlocked this village" };
+    if (!ownsCityOnIsland(state, v.islandId)) {
+      return { ok: false, error: "You need a city on this island to unlock this village" };
+    }
+    const cost = villageUnlockCost(state, v.islandId);
+    if (!cost.isFree) {
+      if (!canAfford(city.resources, cost)) {
+        return { ok: false, error: `Not enough resources (need ${cost.wood} wood, ${cost.stone} stone, ${cost.silver} silver)` };
+      }
+      if (cost.reputation > 0) {
+        const haveRep = Math.max(0, Number(state.reputation) || 0);
+        if (haveRep < cost.reputation) {
+          return { ok: false, error: `Not enough reputation (${haveRep}/${cost.reputation})` };
+        }
+        state.reputation = Math.round((haveRep - cost.reputation) * 10) / 10;
+      }
+      city.resources.wood -= cost.wood;
+      city.resources.stone -= cost.stone;
+      city.resources.silver -= cost.silver;
+    }
+    state.unlockedVillages = state.unlockedVillages || {};
+    state.unlockedVillages[v.id] = true;
+    v.owner = "self";
+    v.defenders = 0;
+    pushRouteVisual(state, now, {
+      kind: "villageClaim",
+      fromCityId: city.id,
+      fromName: city.name,
+      villageId: v.id,
+      toName: v.name,
+      isSea: city.islandId !== v.islandId,
+      durationSec: 5,
+    });
+    state.stats = state.stats || {};
+    state.stats.villagesClaimed = (state.stats.villagesClaimed || 0) + 1;
+    evaluateQuests(state);
+    return { ok: true, village: v, cost };
+  }
+
   if (action.type === "villageTakeover") {
     const v = state.world?.villages?.find((x) => x.id === action.villageId);
     if (!v) return { ok: false, error: "Unknown farming village" };
@@ -1353,6 +1461,8 @@ export function applyAction(state, action, now = Date.now()) {
     state.reputation = Math.round((have - cost) * 10) / 10;
     v.owner = "self";
     v.defenders = 0;
+    state.unlockedVillages = state.unlockedVillages || {};
+    state.unlockedVillages[v.id] = true;
     pushRouteVisual(state, now, {
       kind: "villageClaim",
       fromCityId: city.id,
@@ -1415,18 +1525,22 @@ export function applyAction(state, action, now = Date.now()) {
     const v = state.world?.villages?.find((x) => x.id === action.villageId);
     if (!v) return { ok: false, error: "Unknown farming village" };
     if (!controlsVillage(state, v)) {
-      return { ok: false, error: "You can only trade with a village you control" };
+      return { ok: false, error: "Unlock this village first to trade with it" };
     }
-    const { give, receive } = action;
+    const give = action.give || v.trade?.give;
+    const receive = action.receive || v.trade?.receive;
     const amount = Math.floor(Number(action.amount) || 100);
     const valid = ["wood", "stone", "silver"];
     if (!valid.includes(give) || !valid.includes(receive) || give === receive) {
       return { ok: false, error: "Invalid trade resources" };
     }
+    if (v.trade && (give !== v.trade.give || receive !== v.trade.receive)) {
+      return { ok: false, error: `This village only trades ${v.trade.give} → ${v.trade.receive}` };
+    }
     if (amount <= 0 || city.resources[give] < amount) {
       return { ok: false, error: `Not enough ${give}` };
     }
-    const received = Math.round(amount * getVillageLevelDef(v.level).tradeRatio * (city.researched?.trade_routes ? 1.1 : 1) * (1 + landmarkLevel(city, "harbor_beacon") * LANDMARK_DEFS.harbor_beacon.effects.tradeBonusPerLevel));
+    const received = Math.round(amount * getVillageTradeRatio(v) * (city.researched?.trade_routes ? 1.1 : 1) * (1 + landmarkLevel(city, "harbor_beacon") * LANDMARK_DEFS.harbor_beacon.effects.tradeBonusPerLevel));
     const cap = getStorageCap(city);
     city.resources[give] -= amount;
     city.resources[receive] = Math.min(cap, city.resources[receive] + received);

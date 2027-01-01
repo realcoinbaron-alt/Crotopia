@@ -17,7 +17,7 @@ import { applyAction, awardBattleReputation, createInitialState, getActiveCity, 
 import { computeTravelSec, getLandUnitCount, getTransportCapacity, resolveBattle } from "../js/game/combat.js";
 import { UNIT_DEFS } from "../js/game/data/units.js";
 import { getStorageCap } from "../js/game/production.js";
-import { ISLAND_DEFS, createInitialWorld } from "../js/game/world.js";
+import { ISLAND_DEFS, createInitialWorld, findNearestEmptySpot } from "../js/game/world.js";
 import { VILLAGE_MAX_LEVEL } from "../js/game/data/villages.js";
 
 const PORT = Number(process.env.PORT || 8080);
@@ -69,25 +69,31 @@ function saveDb() {
 
 function ensureSharedVillages(now = Date.now()) {
   const fresh = createInitialWorld(now);
-  if (!Array.isArray(db.villages) || db.villages.length === 0) {
-    db.villages = fresh.villages.map((v) => ({
-      ...v,
-      owner: v.owner === "self" ? null : v.owner,
-      upgrade: null,
+  if (db.worldVersion !== 20 || !Array.isArray(db.villages) || db.villages.length < fresh.villages.length) {
+    const prevById = new Map((db.villages || []).map((v) => [v.id, v]));
+    db.villages = fresh.villages.map((v) => {
+      const old = prevById.get(v.id);
+      return {
+        ...v,
+        level: old ? Math.max(1, Math.min(VILLAGE_MAX_LEVEL, old.level || 1)) : v.level,
+        mood: old && typeof old.mood === "number" ? old.mood : v.mood,
+        owner: old && old.owner !== "self" ? old.owner : (v.owner === "self" ? null : v.owner),
+        cooldownUntil: 0,
+        upgrade: old?.upgrade || null,
+      };
+    });
+    db.villageSpots = [];
+    db.colonySpots = fresh.colonySpots.map((sp) => ({
+      ...sp,
+      claimedBy: sp.claimedBy === "self" ? null : sp.claimedBy,
     }));
-  } else {
-    const have = new Set(db.villages.map((v) => v.id));
-    for (const v of fresh.villages) {
-      if (!have.has(v.id)) db.villages.push({ ...v, owner: v.owner === "self" ? null : v.owner, upgrade: null });
-    }
+    db.worldVersion = 20;
   }
-  if (!Array.isArray(db.villageSpots) || db.villageSpots.length === 0) {
-    db.villageSpots = (fresh.villageSpots || []).map((sp) => ({ ...sp }));
-  } else {
-    const haveSp = new Set(db.villageSpots.map((sp) => sp.id));
-    for (const sp of fresh.villageSpots || []) {
-      if (!haveSp.has(sp.id)) db.villageSpots.push({ ...sp });
-    }
+  if (!Array.isArray(db.colonySpots) || db.colonySpots.length === 0) {
+    db.colonySpots = fresh.colonySpots.map((sp) => ({
+      ...sp,
+      claimedBy: sp.claimedBy === "self" ? null : sp.claimedBy,
+    }));
   }
   return db.villages;
 }
@@ -113,13 +119,18 @@ function tickSharedVillages(now = Date.now()) {
 function projectSharedVillagesToPlayer(pName, st) {
   ensureSharedVillages();
   const cds = st.villageCooldowns || {};
+  const unlocked = st.unlockedVillages || {};
   st.world.villages = db.villages.map((v) => ({
     ...v,
-    owner: v.owner === "player:" + pName ? "self" : v.owner,
+    owner: unlocked[v.id] || v.owner === "player:" + pName ? "self" : v.owner,
     cooldownUntil: cds[v.id] || 0,
     upgrade: v.upgrade ? { ...v.upgrade } : null,
   }));
-  st.world.villageSpots = db.villageSpots.map((sp) => ({ ...sp }));
+  st.world.villageSpots = [];
+  st.world.colonySpots = (db.colonySpots || []).map((sp) => ({
+    ...sp,
+    claimedBy: sp.claimedBy === "player:" + pName ? "self" : sp.claimedBy,
+  }));
 }
 
 function commitSharedVillagesFromPlayer(pName, st) {
@@ -150,9 +161,9 @@ function commitSharedVillagesFromPlayer(pName, st) {
       }
     }
   }
-  const spById = new Map(db.villageSpots.map((sp) => [sp.id, sp]));
-  for (const sp of st.world.villageSpots || []) {
-    const ex = spById.get(sp.id);
+  const cById = new Map((db.colonySpots || []).map((sp) => [sp.id, sp]));
+  for (const sp of st.world.colonySpots || []) {
+    const ex = cById.get(sp.id);
     if (ex && !ex.claimedBy && sp.claimedBy) {
       ex.claimedBy = sp.claimedBy === "self" ? "player:" + pName : sp.claimedBy;
       changed = true;
@@ -302,8 +313,11 @@ function broadcastAllSnapshots() {
 function getOrCreatePlayer(rawName, now = Date.now()) {
   const name = String(rawName || "Archon").trim().slice(0, 24) || "Archon";
   if (!db.players[name]) {
+    ensureSharedVillages(now);
     const idx = Object.keys(db.players).length;
-    const coords = getPlayerCoords(idx);
+    const preferredIsl = ISLAND_DEFS[idx % ISLAND_DEFS.length];
+    const spot = findNearestEmptySpot({ colonySpots: db.colonySpots }, preferredIsl.id, preferredIsl.x, preferredIsl.z)
+      || findNearestEmptySpot({ colonySpots: db.colonySpots }, null, 0, 0);
     const st = createInitialState(now, hashStr(name) || 133742);
     st.playerName = name;
     const cid = `p_${name.toLowerCase().replace(/[^a-z0-9]/g, "")}_1`;
@@ -311,9 +325,13 @@ function getOrCreatePlayer(rawName, now = Date.now()) {
     delete st.cities.city_1;
     primary.id = cid;
     primary.name = `${name}'s Polis`;
-    primary.islandId = coords.islandId;
-    primary.x = coords.x;
-    primary.z = coords.z;
+    if (spot) {
+      spot.claimedBy = "player:" + name;
+      primary.islandId = spot.islandId;
+      primary.x = spot.x;
+      primary.z = spot.z;
+      primary.spotId = spot.id;
+    }
     st.cities[cid] = primary;
     st.activeCityId = cid;
     db.players[name] = st;

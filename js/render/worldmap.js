@@ -27,7 +27,8 @@ function makeLandmarkBadge(lms) {
 }
 import { createUnitModel, pickDominantUnit } from "./units.js";
 import { WONDER_DEFS, WONDER_CONFIG } from "../game/data/wonders.js";
-import { REEF_DEFS } from "../game/world.js";
+import { REEF_DEFS, sampleIslandHeight } from "../game/world.js";
+import { getVillageTradeRatio } from "../game/data/villages.js";
 import { getRoofIconAtlas, roofIconTile } from "./roof-icons.js";
 
 const MAT = {
@@ -63,30 +64,11 @@ function seededRand(seed) {
  * Deterministic organic elevation for an island at local offset (dx, dz).
  */
 function sampleMiniIslandHeight(isl, dx, dz) {
-  const seed = isl.seed || 17;
-  const ang = Math.atan2(dz, dx);
-  const lobe =
-    1 +
-    0.16 * Math.sin(ang * 2 + seed * 0.7) +
-    0.11 * Math.cos(ang * 3 - seed * 1.1) +
-    0.06 * Math.sin(ang * 5 + seed * 0.3);
-  const r = Math.hypot(dx, dz) / (isl.radius * lobe);
-  if (r >= 1.25) return -2.5;
-  const peak = isl.peak || 3.0;
-  let h = peak * Math.pow(Math.max(0, 1 - r * r * 0.92), 1.35);
-  // Secondary hill offset
-  const hx = Math.cos(seed) * isl.radius * 0.28;
-  const hz = Math.sin(seed * 1.3) * isl.radius * 0.28;
-  const hd = Math.hypot(dx - hx, dz - hz) / (isl.radius * 0.52);
-  h += peak * 0.45 * Math.exp(-hd * hd);
-  if (r > 0.78) {
-    h -= ((r - 0.78) / 0.47) * 2.4;
-  }
-  return h;
+  return sampleIslandHeight(isl, dx, dz);
 }
 
 function createSkyDome() {
-  const geo = new THREE.SphereGeometry(260, 20, 12);
+  const geo = new THREE.SphereGeometry(420, 20, 12);
   const mat = new THREE.ShaderMaterial({
     side: THREE.BackSide,
     depthWrite: false,
@@ -159,15 +141,15 @@ function createArchipelagoDepthTexture(islands, mapSize = 140, res = 192) {
 }
 
 function createWorldOcean(islands) {
-  const geo = new THREE.PlaneGeometry(340, 340, 100, 100);
+  const geo = new THREE.PlaneGeometry(660, 660, 110, 110);
   geo.rotateX(-Math.PI / 2);
-  const depthTex = createArchipelagoDepthTexture(islands, 140, 192);
+  const depthTex = createArchipelagoDepthTexture(islands, 280, 224);
 
   const mat = new THREE.ShaderMaterial({
     uniforms: {
       uTime: { value: 0 },
       uDepthMap: { value: depthTex },
-      uMapSize: { value: 140.0 },
+      uMapSize: { value: 280.0 },
       uDeep: { value: new THREE.Color(0x0a3d6b) },
       uMid: { value: new THREE.Color(0x136c99) },
       uShallow: { value: new THREE.Color(0x3ec4cc) },
@@ -233,7 +215,7 @@ function createWorldOcean(islands) {
         col = mix(col, uFoam, foam * 0.92);
 
         float dist = length(cameraPosition - vWp);
-        float fog = 1.0 - exp(-pow(dist * 0.0046, 2.0));
+        float fog = 1.0 - exp(-pow(dist * 0.0026, 2.0));
         col = mix(col, uFog, clamp(fog, 0.0, 1.0));
         gl_FragColor = vec4(col, 1.0);
       }
@@ -246,8 +228,8 @@ function createWorldOcean(islands) {
 }
 
 function createMiniIslandMesh(isl) {
-  const size = isl.radius * 2.55;
-  const segs = 22;
+  const size = isl.radius * 2.65;
+  const segs = 30;
   const geo = new THREE.PlaneGeometry(size, size, segs, segs);
   geo.rotateX(-Math.PI / 2);
 
@@ -266,10 +248,10 @@ function createMiniIslandMesh(isl) {
     const y = sampleMiniIslandHeight(isl, lx, lz);
     pos.setY(i, y);
 
-    if (y < 0.45) tmp.copy(cSand);
-    else if (y < 1.15) tmp.copy(cSand).lerp(cGrass, (y - 0.45) / 0.7);
-    else if (y < 2.2) tmp.copy(cGrass).lerp(cOlive, (y - 1.15) / 1.05);
-    else tmp.copy(cRock).lerp(cPeak, Math.min(1, (y - 2.2) / 2.2));
+    if (y < 0.48) tmp.copy(cSand);
+    else if (y < 1.35) tmp.copy(cSand).lerp(cGrass, (y - 0.48) / 0.87);
+    else if (y < 3.1) tmp.copy(cGrass).lerp(cOlive, (y - 1.35) / 1.75);
+    else tmp.copy(cRock).lerp(cPeak, Math.min(1, (y - 3.1) / 2.6));
 
     colors[i * 3] = tmp.r;
     colors[i * 3 + 1] = tmp.g;
@@ -311,7 +293,7 @@ function drawLabelCanvas(text, subtext, dotColor, mode) {
     ctx.fillStyle = "#f8f2e4";
     ctx.font = "bold 20px -apple-system, BlinkMacSystemFont, Segoe UI, sans-serif";
     ctx.textAlign = "left"; ctx.textBaseline = "middle";
-    ctx.fillText(String(text).slice(0, 14), 42, 25);
+    ctx.fillText(String(text).slice(0, 18), 40, 25);
   } else {
     canvas.width = 320; canvas.height = 74;
     const ctx = canvas.getContext("2d");
@@ -765,7 +747,7 @@ export function createWorldMapScene() {
       puff2.position.set(2.0, 0.2, 0.4);
       puff2.scale.set(1.3, 0.42, 0.9);
       cg.add(puff1, puff2);
-      cg.position.set(-55 + i * 12, 16 + (i % 3) * 3.5, -45 + ((i * 23) % 90));
+      cg.position.set(-110 + i * 24, 22 + (i % 3) * 4.5, -90 + ((i * 43) % 180));
       ambientGroup.add(cg);
       clouds.push({ mesh: cg, speed: 0.65 + (i % 3) * 0.25 });
     }
@@ -1080,18 +1062,23 @@ export function createWorldMapScene() {
       addCityMarker(world, "aiCity", ai.id, ai.x, ai.z, model, ai.name, `${ai.owner} · ${ai.points} pts`, isAlly ? "#3b8fd4" : "#d94538");
     }
 
-    // Farming villages (Green hut clusters + wheat fields)
+    // Farming villages (6 inland hut clusters + wheat fields + unique trade badge)
+    const RES_EMOJI = { wood: "🪵", stone: "🪨", silver: "🪙" };
     for (const v of world.villages || []) {
       const model = createMiniVillageModel(v.level);
+      model.scale.setScalar(1.25);
       const badge = createVillageMedallion();
-      badge.position.set(0, 1.3, 0);
+      badge.position.set(0, 1.35, 0);
       model.add(badge);
-      const ownerTag = v.owner === "self" ? "Yours" : v.owner ? (String(v.owner).startsWith("player:") ? String(v.owner).slice(7) : "Held") : "Unowned";
+      const unlocked = Boolean(state.unlockedVillages?.[v.id] || v.owner === "self");
+      const tr = v.trade ? `${RES_EMOJI[v.trade.give] || "🪵"}→${RES_EMOJI[v.trade.receive] || "🪨"} 1:${getVillageTradeRatio(v).toFixed(2)}` : "";
+      const ownerTag = unlocked ? "Unlocked" : "Locked";
       addCityMarker(
-        world, "village", v.id, v.x, v.z, model, v.name,
-        "Lv." + v.level + " · " + ownerTag + " · Mood " + Math.round(v.mood) + "%",
-        v.owner === "self" ? "#3ca35b" : v.owner ? "#d97b38" : "#68b58a",
-        v.owner === "self" ? 76 : 72
+        world, "village", v.id, v.x, v.z, model,
+        `${v.name.split(" ")[0]} ${v.trade ? (RES_EMOJI[v.trade.give] || "") + "→" + (RES_EMOJI[v.trade.receive] || "") : ""}`.trim(),
+        `Lv.${v.level} · ${ownerTag}${tr ? " · " + tr : ""}`,
+        unlocked ? "#3ca35b" : "#d9a238",
+        unlocked ? 78 : 72
       );
     }
 
@@ -1107,12 +1094,27 @@ export function createWorldMapScene() {
       addCityMarker(world, "villageSpot", spot.id, spot.x, spot.z, g, spot.name, "Empty village spot", "#e8b942");
     }
 
-    // Unclaimed colony spots (Cyan pier beacon)
+    // Unclaimed coastal city spots (12 shoreline coves per island with outward wooden pier + cyan beacon)
+    const sharedDockGeo = new THREE.BoxGeometry(0.75, 0.18, 2.1);
+    const sharedPostGeo = new THREE.CylinderGeometry(0.08, 0.08, 0.6, 5);
+    const sharedRingGeo = new THREE.RingGeometry(0.55, 0.85, 16);
+    const sharedRingMat = new THREE.MeshBasicMaterial({ color: 0x3bc2d6, side: THREE.DoubleSide, transparent: true, opacity: 0.75 });
     for (const spot of world.colonySpots || []) {
       if (!spot.claimedBy) {
         const g = new THREE.Group();
-        const dock = new THREE.Mesh(new THREE.BoxGeometry(0.6, 0.16, 1.3), MAT.wood);
-        dock.position.y = 0.12;
+        const ang = typeof spot.coastAngle === "number" ? spot.coastAngle : 0;
+        // Orient pier outward toward open water
+        g.rotation.y = Math.PI / 2 - ang;
+        const dock = new THREE.Mesh(sharedDockGeo, MAT.wood);
+        dock.position.set(0, 0.1, 0.95);
+        const postL = new THREE.Mesh(sharedPostGeo, MAT.wood);
+        postL.position.set(-0.32, 0.25, 1.75);
+        const postR = new THREE.Mesh(sharedPostGeo, MAT.wood);
+        postR.position.set(0.32, 0.25, 1.75);
+        const ring = new THREE.Mesh(sharedRingGeo, sharedRingMat);
+        ring.rotation.x = -Math.PI / 2;
+        ring.position.set(0, 0.08, -0.2);
+        g.add(postL, postR, ring);
         const beacon = new THREE.Mesh(new THREE.OctahedronGeometry(0.45, 0), MAT.spot);
         beacon.position.y = 0.95;
         g.add(dock, beacon);
@@ -1191,7 +1193,9 @@ export function createWorldMapScene() {
       }
       const allLabels = [...labelSprites];
       for (const obj of movementsGroup.children) { if (obj.userData?.isMoveLabel) allLabels.push(obj); }
-      const zoomedOut = camera.position.length() > 46;
+      const camDist = camera.position.y * 1.35;
+      const zoomedOut = camDist > 52;
+      const veryFar = camDist > 86;
       const items = allLabels.map((sp) => {
         const bp = sp.userData.basePos || { x: sp.position.x, y: sp.position.y, z: sp.position.z };
         const dist = camera.position.distanceTo(tmpV.set(bp.x, bp.y, bp.z));
@@ -1200,6 +1204,20 @@ export function createWorldMapScene() {
       items.sort((a, b) => b.prio - a.prio || a.dist - b.dist);
       for (const item of items) {
         const { sp, bp, dist } = item;
+        const k = sp.userData.kind;
+        // Zoom-aware LOD decluttering: hide empty coastal spot labels unless zoomed in, hide village labels when very far out
+        if (veryFar && k !== "playerCity" && !sp.userData.isIsland && !sp.userData.isMoveLabel) {
+          sp.visible = false;
+          continue;
+        }
+        if (zoomedOut && (k === "colonySpot" || k === "villageSpot")) {
+          sp.visible = false;
+          continue;
+        }
+        if (k === "colonySpot" && dist > 38) {
+          sp.visible = false;
+          continue;
+        }
         const factor = THREE.MathUtils.clamp(dist / 48, 0.58, 1.32);
         const pxPerUnit = vh / Math.max(1, 2 * dist * tanHalfFov);
         const tryMode = (mode, yOff) => {
@@ -1266,7 +1284,7 @@ export function createWorldMapScene() {
     // Drifting clouds
     for (const c of clouds) {
       c.mesh.position.x += c.speed * 0.016;
-      if (c.mesh.position.x > 68) c.mesh.position.x = -68;
+      if (c.mesh.position.x > 135) c.mesh.position.x = -135;
     }
 
     // Playful leaping dolphins

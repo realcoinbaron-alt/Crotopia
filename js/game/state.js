@@ -6,6 +6,7 @@ import { createInitialWondersState, donateToWonder, tickWonders, migrateWonders,
 
 import { BUILDING_DEFS, BUILDING_ORDER } from "./data/buildings.js";
 import { resolveSpyMission, SPY_RULES } from "./espionage.js";
+import { createInitialTrainingState, ensureTrainingState, getCurrentTrainingStage, TRAINING_OUTPOST_ID, TRAINING_STAGES } from "./training.js";
 import { landmarkTravelSec, landmarkDefenseMods, ensureLandmarks, tickLandmarks, startLandmark, upgradeLandmark, demolishLandmark, holdFestival, landmarkLevel, bestLandmarkLevel } from "./landmarks.js";
 import { LANDMARK_DEFS } from "./data/landmarks.js";
 import { UNIT_DEFS, createEmptyUnits } from "./data/units.js";
@@ -35,7 +36,7 @@ import { REPUTATION_FROM_KILLS } from "./data/reputation.js";
 
 export const STORAGE_KEY = "crotopia_state";
 export const LEGACY_STORAGE_KEY = "grepolis_polis_state_v1";
-export const STATE_VERSION = 17;
+export const STATE_VERSION = 18;
 export const MAX_BUILD_QUEUE = 2;
 export const MAX_RECRUIT_QUEUE = 4;
 
@@ -106,6 +107,7 @@ export function createInitialState(now = Date.now(), seed = 133742) {
     rngSeed: seed >>> 0,
     playerName: "Archon",
     reputation: 0,
+    training: createInitialTrainingState(),
     activeCityId: primary.id,
     cities: {
       [primary.id]: primary,
@@ -176,6 +178,8 @@ export function migrate(raw, now = Date.now()) {
   }
   if (typeof data.rngSeed !== "number") data.rngSeed = 133742;
   data.reputation = Math.max(0, Number(data.reputation) || 0);
+  ensureTrainingState(data);
+
   if (typeof data.lastTickAt !== "number") data.lastTickAt = now;
 
   for (const city of Object.values(data.cities)) {
@@ -232,6 +236,9 @@ export function migrate(raw, now = Date.now()) {
       if (!haveSp.has(sp.id)) data.world.colonySpots.push(sp);
     }
     data.world.aiCities = data.world.aiCities || {};
+    if (!data.world.aiCities[TRAINING_OUTPOST_ID] && freshWorld.aiCities[TRAINING_OUTPOST_ID]) {
+      data.world.aiCities[TRAINING_OUTPOST_ID] = freshWorld.aiCities[TRAINING_OUTPOST_ID];
+    }
     for (const [aid, ai] of Object.entries(freshWorld.aiCities)) {
       if (!data.world.aiCities[aid] && data.version < 11) {
         data.world.aiCities[aid] = ai;
@@ -401,6 +408,64 @@ export function tickState(state, now = Date.now(), options = {}) {
         const target = state.world?.aiCities?.[mv.targetId];
         if (origin && target) {
           const rep = resolveSpyMission(state, { spent: mv.silver, attackerName: origin.name, attackerCity: origin, target, targetName: target.name, targetOwner: target.owner || "AI", now });
+          state.reports.unshift(rep);
+          newReports.push(rep);
+        }
+        continue;
+      }
+      if (mv.kind === "training") {
+        const origin = state.cities[mv.fromCityId];
+        const stage = getCurrentTrainingStage(state);
+        const outpost = state.world?.aiCities?.[TRAINING_OUTPOST_ID];
+        if (origin && stage) {
+          const defProxy = {
+            id: TRAINING_OUTPOST_ID,
+            name: "Bandit Hold — " + stage.title,
+            wallLevel: stage.wallLevel || 0,
+            units: { ...stage.garrison },
+            resources: { wood: 0, stone: 0, silver: 0 },
+          };
+          const rep = resolveBattle(state, {
+            attackerName: origin.name,
+            attackerCity: origin,
+            attackerUnits: mv.units,
+            defender: defProxy,
+            defenderName: "Bandit Hold (Stage " + stage.stage + ")",
+            isSea: false,
+            now,
+          });
+          rep.isTraining = true;
+          rep.stage = stage.stage;
+          rep.lesson = stage.lesson;
+          if (rep.attackerWon) {
+            const tr = ensureTrainingState(state);
+            if (!tr.completed.includes(stage.stage)) tr.completed.push(stage.stage);
+            tr.stage = Math.min(TRAINING_STAGES.length, Math.max(tr.stage, stage.stage));
+            tr.lastLesson = stage.lesson;
+            const cap = getStorageCap(origin);
+            const rw = stage.reward || {};
+            if (rw.wood) origin.resources.wood = Math.min(cap, origin.resources.wood + rw.wood);
+            if (rw.stone) origin.resources.stone = Math.min(cap, origin.resources.stone + rw.stone);
+            if (rw.silver) origin.resources.silver = Math.min(cap, origin.resources.silver + rw.silver);
+            if (rw.units) {
+              for (const [u, c] of Object.entries(rw.units)) origin.units[u] = (origin.units[u] || 0) + c;
+            }
+            if (rw.reputation) {
+              const repGain = grantReputation(state, rw.reputation);
+              rep.reputationGained = (rep.reputationGained || 0) + repGain;
+            }
+            rep.trainingReward = rw;
+            const nextStage = getCurrentTrainingStage(state);
+            if (outpost) {
+              outpost.units = nextStage ? { ...nextStage.garrison } : {};
+              outpost.wallLevel = nextStage ? nextStage.wallLevel : 0;
+            }
+          } else {
+            ensureTrainingState(state).lastLesson = "Tip: " + stage.hint;
+          }
+          for (const [u, c] of Object.entries(rep.survivors || {})) {
+            if (c > 0) origin.units[u] = (origin.units[u] || 0) + c;
+          }
           state.reports.unshift(rep);
           newReports.push(rep);
         }
@@ -1335,6 +1400,40 @@ export function applyAction(state, action, now = Date.now()) {
       durationSec: 5,
     });
     return { ok: true, give, receive, amount, received };
+  }
+
+  if (action.type === "attackTraining") {
+    const stage = getCurrentTrainingStage(state);
+    if (!stage) return { ok: false, error: "All 9 Bandit Hold training battles are complete!" };
+    const sent = {};
+    let total = 0;
+    for (const [id, rawC] of Object.entries(action.units || {})) {
+      const c = Math.floor(Number(rawC) || 0);
+      if (c <= 0) continue;
+      if (UNIT_DEFS[id]?.category !== "land") continue;
+      if ((city.units[id] || 0) < c) return { ok: false, error: "Not enough " + (UNIT_DEFS[id]?.name || id) };
+      sent[id] = c;
+      total += c;
+    }
+    if (total <= 0) return { ok: false, error: "Select at least 1 land unit to attack Bandit Hold" };
+    for (const [id, c] of Object.entries(sent)) city.units[id] -= c;
+    const outpost = state.world?.aiCities?.[TRAINING_OUTPOST_ID] || { id: TRAINING_OUTPOST_ID, islandId: city.islandId, x: city.x - 1.7, z: city.z - 3.6, isTrainingOutpost: true };
+    const travelSec = Math.min(action.fastTestSec || 9999, computeTravelSec(city, outpost, sent, { kind: "training" }));
+    const mv = {
+      id: "mv_train_" + now + "_" + randomInt(state, 100, 999),
+      kind: "training",
+      fromCityId: city.id,
+      fromName: city.name,
+      targetId: TRAINING_OUTPOST_ID,
+      toName: "Bandit Hold (Stage " + stage.stage + ")",
+      isSea: false,
+      units: sent,
+      departedAt: now,
+      arrivesAt: now + travelSec * 1000,
+      returning: false,
+    };
+    state.movements.push(mv);
+    return { ok: true, movement: mv, travelSec, stage: stage.stage };
   }
 
   if (action.type === "sendAttack") {

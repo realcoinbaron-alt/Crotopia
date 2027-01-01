@@ -458,6 +458,7 @@ function boot() {
     openRaidResult: (report) => senateUI.openRaidResult(report),
     openAiCity: (id) => senateUI.openAiCity(id),
     openReports: () => senateUI.openReports(),
+    openTraining: () => senateUI.openAiCity("ai_bandit_hold"),
     openSocial: () => senateUI.openSocial("alliance"),
     openMarket: () => senateUI.openMarket("trade"),
     closePopup: () => senateUI.close(),

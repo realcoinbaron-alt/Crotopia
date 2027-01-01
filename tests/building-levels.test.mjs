@@ -46,6 +46,6 @@ test("version 16 migration clamps building levels to 0..40", () => {
   s.cities[s.activeCityId].buildings.barracks.level = 99;
   const m = migrate(s, Date.now());
   assert.equal(m.version, STATE_VERSION);
-  assert.equal(STATE_VERSION, 17);
+  assert.equal(STATE_VERSION, 18);
   assert.equal(m.cities[m.activeCityId].buildings.barracks.level, 40);
 });

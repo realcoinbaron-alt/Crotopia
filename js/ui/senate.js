@@ -1,3 +1,4 @@
+import { TRAINING_OUTPOST_ID, TRAINING_STAGES, ATTACK_TYPE_META, getCurrentTrainingStage, getUnitCounterProfile, analyzeGarrison, buildAvailableRecommended } from "../game/training.js";
 import {
   BUILDING_DEFS,
   BUILDING_ORDER,
@@ -396,6 +397,18 @@ export function createSenateUI(store, { onClose, showToast, onGuideQuest, onSele
     `;
   }
 
+  function unitCounterBadgesHtml(unitId) {
+    const p = getUnitCounterProfile(unitId);
+    if (!p) return "";
+    const sMeta = ATTACK_TYPE_META[p.strongDef];
+    const wMeta = ATTACK_TYPE_META[p.weakDef];
+    return `<div class="counter-badges">
+      <span class="ctr-chip ctr-atk">${p.attackMeta.icon} ${p.attackMeta.label} ${p.attack}</span>
+      <span class="ctr-chip ctr-strong">🛡️ Strong vs ${sMeta.icon}${sMeta.label} (${p.defense[p.strongDef]})</span>
+      <span class="ctr-chip ctr-weak">⚠️ Weak vs ${wMeta.icon}${wMeta.label} (${p.defense[p.weakDef]})</span>
+    </div>`;
+  }
+
   function renderBarracksView(city, tab, now) {
     const curLvl = city.buildings.barracks?.level ?? 0;
     const pop = getPopulationStats(city, store.getState());
@@ -423,9 +436,9 @@ export function createSenateUI(store, { onClose, showToast, onGuideQuest, onSele
           <div class="unit-card-top">
             <div>
               <div class="senate-row-name unit-name-row">${unitThumbHtml(id, u.icon)}<span>${u.name} <span class="senate-row-lvl">(Owned: ${owned})</span></span></div>
+              ${unitCounterBadgesHtml(id)}
               <div class="unit-stats-line">
-                <span>ATK ${u.attack} (${u.attackType})</span>
-                <span>DEF B:${u.defense.blunt} S:${u.defense.sharp} D:${u.defense.distance}</span>
+                <span>DEF 🔨${u.defense.blunt} · 🗡️${u.defense.sharp} · 🏹${u.defense.distance}</span>
                 <span>SPD ${u.speed} · Loot ${u.loot}</span>
               </div>
             </div>
@@ -1196,7 +1209,117 @@ export function createSenateUI(store, { onClose, showToast, onGuideQuest, onSele
     `;
   }
 
+  function renderTrainingAttackView(state) {
+    const city = getActiveCity(state);
+    const stage = getCurrentTrainingStage(state);
+    const doneCount = state.training?.completed?.length || 0;
+    const lastLesson = state.training?.lastLesson;
+
+    if (!stage) {
+      card.innerHTML = `
+        <div class="popup-header">
+          <div class="popup-title-wrap">
+            <span class="popup-icon">🏆</span>
+            <div>
+              <h2 class="popup-title">Bandit Hold — Mastered!</h2>
+              <div class="popup-subtitle">All ${TRAINING_STAGES.length} training battles complete</div>
+            </div>
+          </div>
+          <button class="btn-close" data-close="true" aria-label="Close">✕</button>
+        </div>
+        <div class="popup-body">
+          <div class="training-lesson">💡 ${lastLesson || "You have mastered unit counters! Conquer rival Polis across the Aegean."}</div>
+        </div>
+      `;
+      return;
+    }
+
+    const analysis = analyzeGarrison(stage.garrison);
+    const weakMeta = ATTACK_TYPE_META[analysis.weakestType];
+    const strongMeta = ATTACK_TYPE_META[analysis.strongestType];
+    const garrisonList = Object.entries(stage.garrison)
+      .filter(([, c]) => c > 0)
+      .map(([id, c]) => {
+        const u = UNIT_DEFS[id];
+        const p = getUnitCounterProfile(id);
+        return `<div class="garrison-row">
+          <span><b>${c} ${u.icon} ${u.name}</b></span>
+          <span class="garrison-defs">DEF 🔨${p.defense.blunt} 🗡️${p.defense.sharp} 🏹${p.defense.distance} · <b class="weak-txt">Weak: ${ATTACK_TYPE_META[p.weakDef].icon}${ATTACK_TYPE_META[p.weakDef].label}</b></span>
+        </div>`;
+      }).join("");
+
+    const garrisonSummary = Object.entries(stage.garrison)
+      .filter(([, c]) => c > 0)
+      .map(([id, c]) => `${c} ${c === 1 ? UNIT_DEFS[id].name : UNIT_DEFS[id].name.replace(/man$/, "men") + (UNIT_DEFS[id].name.endsWith("man") ? "" : "s")}`)
+      .join(", ");
+
+    const recSummary = Object.entries(stage.recommended || {})
+      .map(([id, c]) => `${c} ${UNIT_DEFS[id].icon} ${UNIT_DEFS[id].name}`)
+      .join(", ");
+
+    const rw = stage.reward || {};
+    const rewardParts = [];
+    if (rw.wood) rewardParts.push(`🪵${rw.wood}`);
+    if (rw.stone) rewardParts.push(`🪨${rw.stone}`);
+    if (rw.silver) rewardParts.push(`🪙${rw.silver}`);
+    if (rw.units) {
+      for (const [u, c] of Object.entries(rw.units)) rewardParts.push(`+${c} ${UNIT_DEFS[u].icon} ${UNIT_DEFS[u].name}`);
+    }
+    if (rw.reputation) rewardParts.push(`+${rw.reputation} Rep`);
+
+    const availRec = buildAvailableRecommended(stage, city.units);
+    const pickerHtml = LAND_UNIT_ORDER.map((id) => {
+      const u = UNIT_DEFS[id];
+      const owned = city.units[id] || 0;
+      const p = getUnitCounterProfile(id);
+      const isCounter = p.attackType === analysis.weakestType;
+      const defVal = availRec[id] || 0;
+      return `<div class="train-unit-row ${isCounter ? "is-counter" : ""}">
+        <div class="train-unit-info">
+          <div class="train-unit-name">${u.icon} ${u.name} <span class="senate-row-lvl">(Have ${owned})</span> ${isCounter ? '<span class="ctr-chip ctr-strong">★ Counter</span>' : ""}</div>
+          <div class="train-unit-meta">${p.attackMeta.icon} ${p.attackMeta.label} ATK ${p.attack} · 🛡️ ${ATTACK_TYPE_META[p.strongDef].icon}${p.defense[p.strongDef]} · ⚠️ ${ATTACK_TYPE_META[p.weakDef].icon}${p.defense[p.weakDef]}</div>
+        </div>
+        <input class="train-qty" type="number" min="0" max="${owned}" value="${defVal}" data-train-unit="${id}" ${owned <= 0 ? "disabled" : ""} />
+      </div>`;
+    }).join("");
+
+    card.innerHTML = `
+      <div class="popup-header">
+        <div class="popup-title-wrap">
+          <span class="popup-icon">⛺</span>
+          <div>
+            <h2 class="popup-title">Bandit Hold — Battle ${stage.stage}/${TRAINING_STAGES.length}</h2>
+            <div class="popup-subtitle">${stage.title} · Wall Lv.${stage.wallLevel} · ${doneCount}/${TRAINING_STAGES.length} won</div>
+          </div>
+        </div>
+        <button class="btn-close" data-close="true" aria-label="Close">✕</button>
+      </div>
+      <div class="popup-body">
+        ${lastLesson ? `<div class="training-lesson">💡 ${lastLesson}</div>` : ""}
+        <div class="training-box">
+          <div class="section-label">Enemy Garrison: ${garrisonSummary}</div>
+          ${garrisonList}
+          <div class="training-hint">
+            <b>Matchup Hint:</b> Weakest vs <b>${weakMeta.icon} ${weakMeta.label}</b> (def ${analysis.defenseTotals[analysis.weakestType]}), strongest vs ${strongMeta.icon} ${strongMeta.label} (${analysis.defenseTotals[analysis.strongestType]}).<br/>
+            ${stage.hint}
+          </div>
+          <div class="training-rec">
+            <b>Recommended Army:</b> ${recSummary}
+            <button class="btn-secondary" style="padding:3px 8px;font-size:11px;margin-left:6px" data-fill-recommended="true">⚡ Fill</button>
+          </div>
+          <div class="training-reward"><b>Victory Reward:</b> ${rewardParts.join(" · ")}</div>
+        </div>
+        <div class="section-label" style="margin:6px 0 4px">Select Your Attacking Army</div>
+        <div class="train-picker">${pickerHtml}</div>
+        <div class="popup-actions" style="margin-top:8px">
+          <button class="btn-primary" data-training-attack="true">⚔️ Launch Training Attack (~2m)</button>
+        </div>
+      </div>
+    `;
+  }
+
   function renderAiCityView(state, aiId) {
+    if (aiId === TRAINING_OUTPOST_ID) { renderTrainingAttackView(state); return; }
     const ai = state.world?.aiCities?.[aiId] || state.world?.playerCities?.[aiId];
     const isHuman = Boolean(state.world?.playerCities?.[aiId]);
     if (!ai) return;
@@ -1291,7 +1414,7 @@ export function createSenateUI(store, { onClose, showToast, onGuideQuest, onSele
                   ${r.navalBlocked ? "Naval assault repelled at harbor. " : ""}
                   ${r.wallDamaged ? `Wall damaged -${r.wallDamaged} lvls. ` : ""}
                   Loot: 🪵${r.loot.wood} 🪨${r.loot.stone} 🪙${r.loot.silver}
-                  ${r.reputationGained ? `<div>+${r.reputationGained} reputation</div>` : ""}
+                  ${r.reputationGained ? `<div>+${r.reputationGained} reputation</div>` : ""}${r.lesson ? `<div class="training-lesson" style="margin-top:4px">💡 ${r.lesson}</div>` : ""}
                 </div>
               </div>
             `

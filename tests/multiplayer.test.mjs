@@ -106,11 +106,11 @@ test("3-client shared-world PvP multiplayer: presence, alliance, support, PvP at
       simNow += 1800000; // +30m resources
       c1.send({ type: "tickNow", now: simNow });
       await new Promise((r) => setTimeout(r, 90));
-      c1.send({ type: "action", requestId: 30 + wave * 3, action: { type: "recruit", unit: "hoplite", count: 5 } });
+      c1.send({ type: "action", requestId: 30 + wave * 3, action: { type: "recruit", unit: "slinger", count: 6 } });
       simNow += 300000;
       c1.send({ type: "tickNow", now: simNow });
       await new Promise((r) => setTimeout(r, 90));
-      c1.send({ type: "action", requestId: 31 + wave * 3, action: { type: "raidVillage", villageId: "v_delos_3", units: { hoplite: 5 } } });
+      c1.send({ type: "action", requestId: 31 + wave * 3, action: { type: "raidVillage", villageId: "v_delos_3", units: { slinger: 6 } } });
       simNow += 120000;
       c1.send({ type: "tickNow", now: simNow });
       await new Promise((r) => setTimeout(r, 90));
@@ -119,13 +119,13 @@ test("3-client shared-world PvP multiplayer: presence, alliance, support, PvP at
     simNow += 3600000;
     c1.send({ type: "tickNow", now: simNow });
     await new Promise((r) => setTimeout(r, 90));
-    c1.send({ type: "action", requestId: 50, action: { type: "recruit", unit: "hoplite", count: 10 } });
+    c1.send({ type: "action", requestId: 50, action: { type: "recruit", unit: "slinger", count: 15 } });
     simNow += 600000;
     c1.send({ type: "tickNow", now: simNow });
     await new Promise((r) => setTimeout(r, 90));
-    const hopAvail = c1.getState().cities[c1.getState().activeCityId].units.hoplite || 0;
-    if (hopAvail > 0) {
-      c1.send({ type: "action", requestId: 51, action: { type: "sendAttack", targetId: "ai_sparta", units: { hoplite: hopAvail } } });
+    const slAvail = c1.getState().cities[c1.getState().activeCityId].units.slinger || 0;
+    if (slAvail > 0) {
+      c1.send({ type: "action", requestId: 51, action: { type: "sendAttack", targetId: "ai_sparta", units: { slinger: slAvail } } });
       simNow += 300000;
       c1.send({ type: "tickNow", now: simNow });
       await new Promise((r) => setTimeout(r, 120));
@@ -147,7 +147,7 @@ test("3-client shared-world PvP multiplayer: presence, alliance, support, PvP at
     await new Promise((r) => setTimeout(r, 150));
     const upOk = c1.inbox.find((m) => m.requestId === 61);
     assert.equal(upOk?.result?.ok, true, "CoinBaron started v_delos_1 upgrade: " + JSON.stringify(upOk));
-    simNow += 120000;
+    simNow += 900000;
     c1.send({ type: "tickNow", now: simNow });
     await new Promise((r) => setTimeout(r, 200));
     assert.equal(c2.getState().world.villages.find((v) => v.id === "v_delos_1").level, 2, "Athena sees upgraded village level 2");

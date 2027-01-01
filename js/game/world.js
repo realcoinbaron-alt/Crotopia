@@ -68,6 +68,21 @@ export function createInitialWorld(now = Date.now()) {
   ];
 
   const aiCities = {
+    ai_bandit_hold: {
+      id: "ai_bandit_hold",
+      name: "Bandit Hold",
+      owner: "Training Camp",
+      allianceId: null,
+      islandId: "isl_delos",
+      x: -3.2,
+      z: -2.4,
+      wallLevel: 0,
+      points: 120,
+      isTrainingOutpost: true,
+      resources: { wood: 250, stone: 200, silver: 180 },
+      units: { swordsman: 4 },
+      nextAiActionAt: 9e15,
+    },
     ai_sparta: {
       id: "ai_sparta",
       name: "New Sparta",

@@ -28,10 +28,10 @@ export const UNIT_DEFS = {
     trainTimeSec: 6,
     attackType: "blunt",
     attack: 5,
-    defense: { blunt: 14, sharp: 8, distance: 30 },
+    defense: { blunt: 22, sharp: 20, distance: 6 },
     speed: 8,
     loot: 16,
-    description: "Reliable defensive infantry, strong against ranged distance fire.",
+    description: "Stalwart defensive infantry — strong vs Blunt & Sharp, weak vs Distance fire.",
   },
   slinger: {
     id: "slinger",

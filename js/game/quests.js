@@ -26,6 +26,15 @@ export const QUEST_DEFS = [
     guide: { view: "city", target: "building:barracks", button: '[data-recruit="swordsman"][data-count="5"]' },
   },
   {
+    id: "q_bandit_1",
+    title: "Battle at Bandit Hold",
+    description: "Inspect the enemy garrison at Bandit Hold on the World Map, pick counter units, and win Stage 1.",
+    check: (state) => (state.training?.completed?.length ?? 0) >= 1,
+    progressText: (state) => `Training Battles ${state.training?.completed?.length ?? 0} / 1`,
+    reward: { wood: 180, stone: 160, silver: 150 },
+    guide: { view: "map", target: "ai:ai_bandit_hold", button: "[data-training-attack]" },
+  },
+  {
     id: "q_demand_village",
     title: "Tribute from Olympos Hamlet",
     description: "Open the World Map, tap a Farming Village on your home island, and Demand resources.",

@@ -33,12 +33,12 @@ import {
   resolveCity,
 } from "./production.js";
 import { QUEST_DEFS, evaluateQuests } from "./quests.js";
-import { VILLAGE_MAX_LEVEL, VILLAGE_UNLOCK_CONFIG, getVillageLevelDef, getVillageUpgradeCost, getVillageClaimCost, getVillageUnlockCost, getVillageTradeRatio } from "./data/villages.js";
+import { VILLAGE_MAX_LEVEL, VILLAGE_UNLOCK_CONFIG, getVillageLevelDef, getVillageUpgradeCost, getVillageClaimCost, getVillageUnlockCost, getVillageTradeRatio, REMOTE_VILLAGE_DELIVERY } from "./data/villages.js";
 import { REPUTATION_FROM_KILLS } from "./data/reputation.js";
 
 export const STORAGE_KEY = "crotopia_state";
 export const LEGACY_STORAGE_KEY = "grepolis_polis_state_v1";
-export const STATE_VERSION = 20;
+export const STATE_VERSION = 21;
 export const MAX_BUILD_QUEUE = 2;
 export const MAX_RECRUIT_QUEUE = 4;
 
@@ -118,6 +118,7 @@ export function createInitialState(now = Date.now(), seed = 133742) {
     playerName: "Archon",
     reputation: 0,
     unlockedVillages: {},
+    takenOverVillages: {},
     training: createInitialTrainingState(),
     boosters: createInitialBoostersState(),
     stories: createInitialStoriesState(),
@@ -339,6 +340,20 @@ export function migrate(raw, now = Date.now()) {
     }
   }
   if (!Array.isArray(data.movements)) data.movements = [];
+  if (!data.takenOverVillages || typeof data.takenOverVillages !== "object" || Array.isArray(data.takenOverVillages)) {
+    data.takenOverVillages = {};
+  }
+  if (oldVersion < 21) {
+    // Preserve all previously controlled villages.
+    for (const v of data.world?.villages || []) {
+      if (data.unlockedVillages[v.id] || v.owner === "self") {
+        data.unlockedVillages[v.id] = true;
+        if (!Object.values(data.cities || {}).some((c) => c.islandId === v.islandId)) {
+          data.takenOverVillages[v.id] = true;
+        }
+      }
+    }
+  }
   if (!Array.isArray(data.stationedSupport)) data.stationedSupport = [];
   if (!Array.isArray(data.reports)) data.reports = [];
   if (!data.stats || typeof data.stats !== "object") data.stats = { demandedCount: 0, raidedCount: 0, reportsRead: 0, spellsCast: 0, aiAttacksSent: 0 };
@@ -471,6 +486,16 @@ export function tickState(state, now = Date.now(), options = {}) {
       continue;
     }
     if (!mv.returning && mv.arrivesAt <= now) {
+      if (mv.kind === "villageDelivery") {
+        const dest = state.cities[mv.fromCityId] || state.cities[state.activeCityId] || Object.values(state.cities)[0];
+        if (dest) {
+          const cap = getStorageCap(dest);
+          for (const res of ["wood", "stone", "silver"]) {
+            dest.resources[res] = Math.min(cap, (dest.resources[res] || 0) + (mv.resources?.[res] || 0));
+          }
+        }
+        continue;
+      }
       if (mv.kind === "spy") {
         const origin = state.cities[mv.fromCityId];
         const target = state.world?.aiCities?.[mv.targetId];
@@ -850,8 +875,56 @@ export function villageUnlockCost(state, islandId) {
   return getVillageUnlockCost(countUnlockedVillagesOnIsland(state, islandId));
 }
 
+export function countTakenOverVillages(state) {
+  return Object.values(state?.takenOverVillages || {}).filter(Boolean).length;
+}
+
 export function villageClaimCost(state) {
-  return getVillageClaimCost(countControlledVillages(state));
+  return getVillageClaimCost(countTakenOverVillages(state));
+}
+
+/** Remote villages are served by the player's nearest city. */
+export function getVillageDelivery(state, village, preferredCity = null) {
+  const fallback = preferredCity || resolveCity(state);
+  const cities = Object.values(state.cities || {});
+  if (!village || !village.islandId || cities.some((c) => c.islandId === village.islandId)) {
+    return { remote: false, city: fallback, distance: 0, travelSec: 0 };
+  }
+  let best = null;
+  let distance = Infinity;
+  for (const c of cities) {
+    const d = Math.hypot((c.x || 0) - (village.x || 0), (c.z || 0) - (village.z || 0));
+    if (d < distance) { best = c; distance = d; }
+  }
+  if (!best) return { remote: true, city: fallback, distance: 0, travelSec: REMOTE_VILLAGE_DELIVERY.baseSec };
+  return {
+    remote: true,
+    city: best,
+    distance,
+    travelSec: Math.round(REMOTE_VILLAGE_DELIVERY.baseSec + distance * REMOTE_VILLAGE_DELIVERY.secPerDistance),
+  };
+}
+
+function sendVillageDelivery(state, now, delivery, village, resources, purpose, durationSec = delivery.travelSec) {
+  const city = delivery.city;
+  const mv = {
+    id: "mv_delivery_" + now + "_" + randomInt(state, 100, 999999),
+    kind: "villageDelivery",
+    purpose,
+    fromCityId: city.id,
+    fromName: village.name,
+    villageId: village.id,
+    toName: city.name,
+    isSea: true,
+    inbound: true,
+    units: {},
+    resources,
+    departedAt: now,
+    arrivesAt: now + durationSec * 1000,
+    returning: false,
+  };
+  state.movements.push(mv);
+  return mv;
 }
 
 export function ownsCityOnIsland(state, islandId) {
@@ -869,17 +942,7 @@ export function villageOwnerLabel(state, village) {
 }
 
 export function canUpgradeVillage(state, village) {
-  if (!controlsVillage(state, village)) return false;
-  if (!village) return false;
-  const owned = Object.values(state.cities || {}).some((c) => c.islandId === village.islandId);
-  if (owned) return true;
-  const allianceId = state.social?.playerAllianceId;
-  if (!allianceId) return false;
-  const allies = [
-    ...Object.values(state.world?.playerCities || {}),
-    ...Object.values(state.world?.aiCities || {}),
-  ];
-  return allies.some((c) => c.islandId === village.islandId && c.allianceId === allianceId);
+  return controlsVillage(state, village) && Object.keys(state.cities || {}).length > 0;
 }
 
 export function applyAction(state, action, now = Date.now()) {
@@ -1307,7 +1370,7 @@ export function applyAction(state, action, now = Date.now()) {
       return { ok: false, error: `Village recovering (${wait}s)` };
     }
     if (!controlsVillage(state, v)) {
-      return { ok: false, error: "You do not control this village. Raid it, then take it over with reputation." };
+      return { ok: false, error: "You do not control this village. Unlock villages with resources on islands where you have a city, or use reputation on other islands." };
     }
     const isLoot = action.type === "villageLoot";
     if (isLoot && v.mood < 30) {
@@ -1316,16 +1379,22 @@ export function applyAction(state, action, now = Date.now()) {
     const base = 35 * v.level * getVillageLevelDef(v.level).demandMult;
     const mult = isLoot ? 2.2 : 1;
     const gain = Math.round(base * mult);
-    const cap = getStorageCap(city);
-    city.resources.wood = Math.min(cap, city.resources.wood + gain);
-    city.resources.stone = Math.min(cap, city.resources.stone + gain);
-    city.resources.silver = Math.min(cap, city.resources.silver + Math.round(gain * 0.8));
+    const delivery = getVillageDelivery(state, v, city);
+    let movement = null;
+    if (delivery.remote) {
+      movement = sendVillageDelivery(state, now, delivery, v, { wood: gain, stone: gain, silver: Math.round(gain * 0.8) }, isLoot ? "loot" : "demand");
+    } else {
+      const cap = getStorageCap(city);
+      city.resources.wood = Math.min(cap, city.resources.wood + gain);
+      city.resources.stone = Math.min(cap, city.resources.stone + gain);
+      city.resources.silver = Math.min(cap, city.resources.silver + Math.round(gain * 0.8));
+    }
     v.cooldownUntil = now + (isLoot ? 35000 : 25000);
     if (isLoot) v.mood = Math.max(0, v.mood - 22);
     state.stats = state.stats || {};
     state.stats.demandedCount = (state.stats.demandedCount || 0) + 1;
     evaluateQuests(state);
-    return { ok: true, gain, village: v };
+    return movement ? { ok: true, gain, village: v, delayed: true, movement, travelSec: delivery.travelSec } : { ok: true, gain, village: v };
   }
 
   if (action.type === "raidVillage") {
@@ -1370,7 +1439,7 @@ export function applyAction(state, action, now = Date.now()) {
     const v = state.world?.villages?.find((x) => x.id === action.villageId);
     if (!v) return { ok: false, error: "Unknown farming village" };
     if (!canUpgradeVillage(state, v)) {
-      return { ok: false, error: "You need a city on this island, or an allied city there, to upgrade this village" };
+      return { ok: false, error: "You can only upgrade a village you control" };
     }
     if (!controlsVillage(state, v)) {
       return { ok: false, error: "You can only upgrade a village you control" };
@@ -1378,25 +1447,28 @@ export function applyAction(state, action, now = Date.now()) {
     if (v.upgrade) return { ok: false, error: "Supplies are already on the way to this village" };
     const next = getVillageUpgradeCost(v.level);
     if (!next) return { ok: false, error: "Village is already at maximum level" };
-    if (!canAfford(city.resources, next.cost)) return { ok: false, error: "Not enough resources to send" };
-    city.resources.wood -= next.cost.wood;
-    city.resources.stone -= next.cost.stone;
-    city.resources.silver -= next.cost.silver;
+    const delivery = getVillageDelivery(state, v, city);
+    const payer = delivery.city;
+    const durationSec = next.durationSec + delivery.travelSec;
+    if (!canAfford(payer.resources, next.cost)) return { ok: false, error: "Not enough resources to send" };
+    payer.resources.wood -= next.cost.wood;
+    payer.resources.stone -= next.cost.stone;
+    payer.resources.silver -= next.cost.silver;
     pushRouteVisual(state, now, {
       kind: "villageSupply",
-      fromCityId: city.id,
-      fromName: city.name,
+      fromCityId: payer.id,
+      fromName: payer.name,
       villageId: v.id,
       toName: v.name,
-      isSea: city.islandId !== v.islandId,
-      durationSec: next.durationSec,
-      arrivesAt: now + next.durationSec * 1000,
+      isSea: payer.islandId !== v.islandId,
+      durationSec,
+      arrivesAt: now + durationSec * 1000,
     });
     v.upgrade = {
       targetLevel: v.level + 1,
       startedAt: now,
-      arrivesAt: now + next.durationSec * 1000,
-      fromCityId: city.id,
+      arrivesAt: now + durationSec * 1000,
+      fromCityId: payer.id,
     };
     return { ok: true, village: v, upgrade: v.upgrade };
   }
@@ -1406,7 +1478,7 @@ export function applyAction(state, action, now = Date.now()) {
     if (!v) return { ok: false, error: "Unknown farming village" };
     if (controlsVillage(state, v)) return { ok: false, error: "You have already unlocked this village" };
     if (!ownsCityOnIsland(state, v.islandId)) {
-      return { ok: false, error: "You need a city on this island to unlock this village" };
+      return { ok: false, error: "You need a city on this island to unlock villages with resources. On other islands, use reputation to take them over." };
     }
     const cost = villageUnlockCost(state, v.islandId);
     if (!cost.isFree) {
@@ -1447,8 +1519,14 @@ export function applyAction(state, action, now = Date.now()) {
     const v = state.world?.villages?.find((x) => x.id === action.villageId);
     if (!v) return { ok: false, error: "Unknown farming village" };
     if (controlsVillage(state, v)) return { ok: false, error: "You already control this village" };
-    if (!ownsCityOnIsland(state, v.islandId)) {
-      return { ok: false, error: "You need a city on this island to take over this village" };
+    if (!Object.keys(state.cities || {}).length) {
+      return { ok: false, error: "You need a city before taking over a village" };
+    }
+    if (ownsCityOnIsland(state, v.islandId)) {
+      return { ok: false, error: "You have a city on this island. Unlock its villages with resources; reputation is for villages on other islands." };
+    }
+    if (v.takenOverBy && String(v.takenOverBy).startsWith("player:") && v.takenOverBy !== "player:" + state.playerName) {
+      return { ok: false, error: "Another player has already taken over this village." };
     }
     if ((v.defenders || 0) > 0) {
       return { ok: false, error: "This village is protected. Raid it successfully to clear its defenders first." };
@@ -1463,6 +1541,9 @@ export function applyAction(state, action, now = Date.now()) {
     v.defenders = 0;
     state.unlockedVillages = state.unlockedVillages || {};
     state.unlockedVillages[v.id] = true;
+    state.takenOverVillages = state.takenOverVillages || {};
+    state.takenOverVillages[v.id] = true;
+    v.takenOverBy = "self";
     pushRouteVisual(state, now, {
       kind: "villageClaim",
       fromCityId: city.id,
@@ -1479,53 +1560,14 @@ export function applyAction(state, action, now = Date.now()) {
   }
 
   if (action.type === "foundVillage") {
-    const spot = state.world?.villageSpots?.find((sp) => sp.id === action.spotId);
-    if (!spot) return { ok: false, error: "Unknown village spot" };
-    if (spot.claimedBy) return { ok: false, error: "This village spot is already taken" };
-    if (!ownsCityOnIsland(state, spot.islandId)) {
-      return { ok: false, error: "You can only found a village on an island where you own a city" };
-    }
-    const cost = villageClaimCost(state);
-    const have = Math.max(0, Number(state.reputation) || 0);
-    if (have < cost) {
-      return { ok: false, error: "Not enough reputation (" + have + "/" + cost + "). Earn reputation by defeating enemy troops." };
-    }
-    state.reputation = Math.round((have - cost) * 10) / 10;
-    const village = {
-      id: "v_found_" + spot.id,
-      islandId: spot.islandId,
-      name: spot.name,
-      x: spot.x,
-      z: spot.z,
-      mood: 90,
-      level: 1,
-      cooldownUntil: 0,
-      owner: "self",
-      defenders: 0,
-      upgrade: null,
-    };
-    state.world.villages.push(village);
-    spot.claimedBy = "self";
-    pushRouteVisual(state, now, {
-      kind: "villageClaim",
-      fromCityId: city.id,
-      fromName: city.name,
-      villageId: village.id,
-      toName: village.name,
-      isSea: false,
-      durationSec: 6,
-    });
-    state.stats = state.stats || {};
-    state.stats.villagesClaimed = (state.stats.villagesClaimed || 0) + 1;
-    evaluateQuests(state);
-    return { ok: true, village, cost };
+    return { ok: false, error: "Founding villages is no longer available. Unlock a village with resources on your island, or use reputation on another island." };
   }
 
   if (action.type === "villageTrade") {
     const v = state.world?.villages?.find((x) => x.id === action.villageId);
     if (!v) return { ok: false, error: "Unknown farming village" };
     if (!controlsVillage(state, v)) {
-      return { ok: false, error: "Unlock this village first to trade with it" };
+      return { ok: false, error: "Take control of this village first to trade with it" };
     }
     const give = action.give || v.trade?.give;
     const receive = action.receive || v.trade?.receive;
@@ -1536,6 +1578,22 @@ export function applyAction(state, action, now = Date.now()) {
     }
     if (v.trade && (give !== v.trade.give || receive !== v.trade.receive)) {
       return { ok: false, error: `This village only trades ${v.trade.give} → ${v.trade.receive}` };
+    }
+    const delivery = getVillageDelivery(state, v, city);
+    if (delivery.remote) {
+      const tc = delivery.city;
+      if (amount <= 0 || tc.resources[give] < amount) {
+        return { ok: false, error: "Not enough " + give };
+      }
+      const received = Math.round(amount * getVillageTradeRatio(v) * (tc.researched?.trade_routes ? 1.1 : 1) * (1 + landmarkLevel(tc, "harbor_beacon") * LANDMARK_DEFS.harbor_beacon.effects.tradeBonusPerLevel));
+      tc.resources[give] -= amount;
+      const travelSec = delivery.travelSec * 2;
+      const resources = { wood: 0, stone: 0, silver: 0 };
+      resources[receive] = received;
+      const movement = sendVillageDelivery(state, now, delivery, v, resources, "trade", travelSec);
+      movement.inbound = false;
+      movement.roundTrip = true;
+      return { ok: true, give, receive, amount, received, delayed: true, movement, travelSec };
     }
     if (amount <= 0 || city.resources[give] < amount) {
       return { ok: false, error: `Not enough ${give}` };

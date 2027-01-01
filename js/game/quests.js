@@ -64,8 +64,8 @@ export const QUEST_DEFS = [
   {
     id: "q_claim_village",
     title: "Unlock a Farming Village",
-    description: "Open the World Map and unlock one of the 6 inland farming villages on your island — your first village is FREE!",
-    check: (state) => (state.stats?.villagesClaimed ?? 0) >= 1,
+    description: "Open the World Map and unlock one of the 6 inland farming villages on your island — your first village is FREE! Further villages there cost resources only.",
+    check: (state) => (state.world?.villages || []).some((v) => Object.values(state.cities || {}).some((c) => c.islandId === v.islandId) && (state.unlockedVillages?.[v.id] || v.owner === "self")),
     progressText: (state) => `Villages unlocked ${Math.min(1, state.stats?.villagesClaimed ?? 0)} / 1`,
     reward: { wood: 180, stone: 160, silver: 150 },
     guide: { view: "map", target: "village:v_delos_1", button: "[data-unlock-village]" },
@@ -96,6 +96,15 @@ export const QUEST_DEFS = [
     progressText: (state) => `Transports ${resolveCity(state).units?.transport ?? 0} / 1`,
     reward: { wood: 200, stone: 180, silver: 160 },
     guide: { view: "city", target: "building:harbor", button: '[data-build-ship="transport"][data-count="1"]' },
+  },
+  {
+    id: "q_remote_takeover",
+    title: "Reputation Across the Sea",
+    description: "Raid a farming village on an island where you have no city to clear its defenders, then take it over with reputation earned in battle.",
+    check: (state) => Object.values(state.takenOverVillages || {}).some(Boolean),
+    progressText: (state) => "Remote villages taken over " + Math.min(1, Object.values(state.takenOverVillages || {}).filter(Boolean).length) + " / 1 · Reputation " + Math.floor(state.reputation || 0),
+    reward: { wood: 250, stone: 220, silver: 200 },
+    guide: { view: "map", target: "village:v_syros_1", button: "[data-village-takeover]", dynamicRemoteVillage: true },
   },
   {
     id: "q_choose_god",

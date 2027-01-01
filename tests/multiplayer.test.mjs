@@ -90,15 +90,15 @@ test("3-client shared-world PvP multiplayer: presence, alliance, support, PvP at
     assert.ok(c1.getState().reports.length >= 1, "Attacker received PvP battle report");
     assert.ok(c3.getState().reports.length >= 1, "Defender received PvP battle report");
 
-    // 4b. Shared village ownership, founding & upgrade sync across all 3 clients
-    // CoinBaron (index 0) is on Delos. Earn reputation via PvP battle or raids, then claim & upgrade v_delos_1 and found vspot_delos.
-    // Give CoinBaron troops to win a raid on v_delos_3 and verify takeover + upgrade + founding sync to Athena & Leonidas.
+    // 4b. Shared village ownership, remote reputation takeover & upgrade sync across all 3 clients
+    // CoinBaron (index 0) is on Delos; Syros is another island.
     const c1State = c1.getState();
-    // First verify takeover without enough reputation is rejected by the server
+    // First verify takeover on an island where the player has a city is rejected
     c1.send({ type: "action", requestId: 20, action: { type: "villageTakeover", villageId: "v_delos_1" } });
     await new Promise((r) => setTimeout(r, 150));
     const takeFail = c1.inbox.find((m) => m.requestId === 20);
-    assert.equal(takeFail?.result?.ok, false, "Server rejects takeover without reputation");
+    assert.equal(takeFail?.result?.ok, false, "Server rejects reputation takeover on own island");
+    assert.match(takeFail.result.error, /Unlock its villages with resources/);
 
     // Advance time to accumulate resources, recruit troops, and defeat ai_sparta on Delos for reputation
     let simNow = Date.now() + 240000;
@@ -133,14 +133,107 @@ test("3-client shared-world PvP multiplayer: presence, alliance, support, PvP at
     simNow += 1800000;
     c1.send({ type: "tickNow", now: simNow });
     await new Promise((r) => setTimeout(r, 120));
-    // Take over v_delos_1 (unowned, 0 defenders, cost 8 rep)
-    c1.send({ type: "action", requestId: 60, action: { type: "villageTakeover", villageId: "v_delos_1" } });
+    // Local village is unlocked with resources only (first one free)
+    const repLocalBefore = c1.getState().reputation;
+    c1.send({ type: "action", requestId: 60, action: { type: "unlockVillage", villageId: "v_delos_1" } });
     await new Promise((r) => setTimeout(r, 200));
     const takeOk = c1.inbox.find((m) => m.requestId === 60);
-    assert.equal(takeOk?.result?.ok, true, "CoinBaron took over v_delos_1: " + JSON.stringify(takeOk));
+    assert.equal(takeOk?.result?.ok, true, "CoinBaron unlocked v_delos_1: " + JSON.stringify(takeOk?.result));
+    assert.equal(c1.getState().reputation, repLocalBefore);
     assert.equal(c1.getState().world.villages.find((v) => v.id === "v_delos_1").owner, "self");
     assert.equal(c2.getState().world.villages.find((v) => v.id === "v_delos_1").owner, "player:CoinBaron");
     assert.equal(c3.getState().world.villages.find((v) => v.id === "v_delos_1").owner, "player:CoinBaron");
+
+    // Remote takeover: defended -> refused; raid to clear; insufficient reputation -> refused; then takeover
+    {
+      let rid = 300;
+      const pause = (ms = 150) => new Promise((r) => setTimeout(r, ms));
+      const act = async (c, action) => {
+        const id = ++rid;
+        c.send({ type: "action", requestId: id, action });
+        for (let i = 0; i < 30; i++) {
+          await pause(50);
+          const m = c.inbox.find((x) => x.requestId === id);
+          if (m) return m.result;
+        }
+        throw new Error("No response to " + action.type);
+      };
+      const remoteId = "v_syros_1";
+      const getV = (c, id = remoteId) => c.getState().world.villages.find((v) => v.id === id);
+      c1.send({ type: "debugGrant", reputation: 100, units: { swordsman: 40 } });
+      await pause();
+
+      const defended = await act(c1, { type: "villageTakeover", villageId: remoteId });
+      assert.equal(defended.ok, false);
+      assert.match(defended.error, /protected/);
+      const remoteUnlock = await act(c1, { type: "unlockVillage", villageId: remoteId });
+      assert.equal(remoteUnlock.ok, false);
+
+      const raid = await act(c1, { type: "raidVillage", villageId: remoteId, units: { swordsman: 30 } });
+      assert.equal(raid.ok, true, JSON.stringify(raid));
+      simNow += 60000;
+      c1.send({ type: "tickNow", now: simNow });
+      await pause(200);
+      assert.equal(getV(c1).defenders, 0);
+
+      c1.send({ type: "debugGrant", reputation: 0 });
+      await pause();
+      const poor = await act(c1, { type: "villageTakeover", villageId: remoteId });
+      assert.equal(poor.ok, false);
+      assert.match(poor.error, /Not enough reputation/);
+
+      c1.send({ type: "debugGrant", reputation: 100 });
+      await pause();
+      const taken = await act(c1, { type: "villageTakeover", villageId: remoteId });
+      assert.equal(taken.ok, true, JSON.stringify(taken));
+      assert.equal(taken.cost, 8);
+      assert.equal(c1.getState().reputation, 92);
+      await pause(200);
+      assert.equal(getV(c1).owner, "self");
+      assert.equal(getV(c2).takenOverBy, "player:CoinBaron");
+
+      c2.send({ type: "debugGrant", reputation: 100 });
+      await pause();
+      const rival = await act(c2, { type: "villageTakeover", villageId: remoteId });
+      assert.equal(rival.ok, false);
+
+      // Let the raid cooldown expire, then demand, trade and upgrade remotely.
+      simNow += 60000;
+      c1.send({ type: "tickNow", now: simNow });
+      await pause(200);
+      // The simulated raid happened in the server's future-forwarded time; actions use the real clock.
+      c1.send({ type: "debugGrant", clearVillageCooldown: remoteId, resources: { wood: 1000, stone: 1000, silver: 1000 } });
+      await pause();
+
+      const dem = await act(c1, { type: "villageDemand", villageId: remoteId });
+      assert.equal(dem.ok, true, JSON.stringify(dem));
+      assert.equal(dem.delayed, true);
+      const tr = await act(c1, { type: "villageTrade", villageId: remoteId, amount: 100 });
+      assert.equal(tr.ok, true, JSON.stringify(tr));
+      assert.equal(tr.delayed, true);
+      const up = await act(c1, { type: "villageUpgrade", villageId: remoteId });
+      assert.equal(up.ok, true, JSON.stringify(up));
+      assert.ok(c1.getState().movements.some((m) => m.id === dem.movement.id));
+
+      // A second remote village: clear defenders and check the higher price.
+      c1.send({ type: "debugGrant", units: { swordsman: 40 } });
+      await pause();
+      const raid2 = await act(c1, { type: "raidVillage", villageId: "v_syros_2", units: { swordsman: 30 } });
+      assert.equal(raid2.ok, true, JSON.stringify(raid2));
+      simNow += 15000;
+      c1.send({ type: "tickNow", now: simNow });
+      await pause(200);
+      assert.equal(getV(c1, "v_syros_2").defenders, 0);
+      const taken2 = await act(c1, { type: "villageTakeover", villageId: "v_syros_2" });
+      assert.equal(taken2.ok, true, JSON.stringify(taken2));
+      assert.equal(taken2.cost, 14);
+
+      simNow += 1200000;
+      c1.send({ type: "tickNow", now: simNow });
+      await pause(250);
+      assert.ok(!c1.getState().movements.some((m) => m.kind === "villageDelivery"), "Remote deliveries arrived");
+      assert.equal(getV(c2).level, 2, "Remote village upgrade syncs to other clients");
+    }
 
     // Upgrade v_delos_1 and verify level 2 syncs to Athena & Leonidas
     c1.send({ type: "action", requestId: 61, action: { type: "villageUpgrade", villageId: "v_delos_1" } });
@@ -228,6 +321,8 @@ test("3-client shared-world PvP multiplayer: presence, alliance, support, PvP at
     assert.equal(fs.existsSync(tmpFile), true, "Server persisted world JSON file");
     const persisted = JSON.parse(fs.readFileSync(tmpFile, "utf8"));
     assert.equal(Object.keys(persisted.players).length, 3);
+    assert.equal(persisted.players.CoinBaron.takenOverVillages.v_syros_1, true, "Remote takeover persisted");
+    assert.equal(persisted.villages.find((v) => v.id === "v_syros_1").takenOverBy, "player:CoinBaron");
 
     c1.ws.close();
     c2.ws.close();

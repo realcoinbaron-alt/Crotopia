@@ -19,7 +19,7 @@ test("Unit stats match counter design: Slingers high offense/low defense, Swords
 });
 
 test("Training campaign: 9 progressive battles, counter matchups, escalating rewards, lesson lines, and migration", () => {
-  assert.equal(STATE_VERSION, 20);
+  assert.equal(STATE_VERSION, 21);
   assert.equal(TRAINING_STAGES.length, 9);
   const t0 = 1_800_000_000_000;
   const s = createInitialState(t0);
@@ -58,7 +58,7 @@ test("Training campaign: 9 progressive battles, counter matchups, escalating rew
   delete old.training;
   delete old.world.aiCities.ai_bandit_hold;
   const m = migrate(old, t0 + 40000);
-  assert.equal(m.version, 20);
+  assert.equal(m.version, 21);
   assert.ok(m.training && m.training.stage === 0);
   assert.ok(m.world.aiCities.ai_bandit_hold);
 });

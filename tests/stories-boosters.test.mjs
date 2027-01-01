@@ -147,7 +147,7 @@ test("D2: v18 save migrates cleanly to v19 with boosters and stories", () => {
   delete old.stories;
   const migrated = migrate(old, 1_700_000_000_000);
   assert.equal(migrated.version, STATE_VERSION);
-  assert.equal(migrated.version, 20);
+  assert.equal(migrated.version, 21);
   assert.ok(migrated.boosters && migrated.boosters.inventory);
   assert.ok(migrated.stories && Array.isArray(migrated.stories.events));
 });

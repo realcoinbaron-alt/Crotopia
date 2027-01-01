@@ -217,7 +217,7 @@ export function createHud(store, { onOpenSenate, onOpenBarracks, onOpenHarbor, o
 
   function movementLabel(mv) {
     if (mv.returning) return "Return";
-    const names = { attack: "Attack", villageRaid: "Raid", support: "Support", villageTrade: "Trade", villageSupply: "Trade", foundCity: "Colony", conquest: "Conquest", villageClaim: "Claim", aiAttack: "Incoming", training: "Training", storyMission: "Story", pvpConquest: "Siege" };
+    const names = { attack: "Attack", villageRaid: "Raid", support: "Support", villageTrade: "Trade", villageSupply: "Trade", villageDelivery: "Delivery", foundCity: "Colony", conquest: "Conquest", villageClaim: "Claim", aiAttack: "Incoming", training: "Training", storyMission: "Story", pvpConquest: "Siege" };
     return names[mv.kind] || "March";
   }
 

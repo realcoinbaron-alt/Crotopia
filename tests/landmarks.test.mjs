@@ -14,7 +14,7 @@ function rich() {
 }
 
 test("landmarks: choose 2 of 8, permanent choice, upgrade, demolish refund", () => {
-  assert.equal(STATE_VERSION, 20);
+  assert.equal(STATE_VERSION, 21);
   const { s, c } = rich();
   c.buildings.senate.level = 5;
   assert.equal(applyAction(s, { type: "buildLandmark", slot: 0, landmarkId: "theater" }, 2000).ok, false);
@@ -49,7 +49,7 @@ test("landmarks: effects and migration", () => {
   old.version = 16;
   for (const city of Object.values(old.cities)) delete city.landmarks;
   const m = migrate(old, 5000);
-  assert.equal(m.version, 20);
+  assert.equal(m.version, 21);
   assert.deepEqual(m.cities[m.activeCityId].landmarks[1], null);
 });
 

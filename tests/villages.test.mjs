@@ -1,8 +1,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { createInitialState, applyAction, tickState, migrate, STATE_VERSION, getActiveCity, villageUnlockCost, controlsVillage } from "../js/game/state.js";
+import { createInitialState, applyAction, tickState, migrate, STATE_VERSION, getActiveCity, villageUnlockCost, controlsVillage, getVillageDelivery, villageClaimCost } from "../js/game/state.js";
 import { getIslandCoastRadius } from "../js/game/world.js";
-import { VILLAGES_PER_ISLAND, CITY_SPOTS_PER_ISLAND, VILLAGE_UNLOCK_CONFIG, getVillageUnlockCost, getVillageTradeRatio } from "../js/game/data/villages.js";
+import { VILLAGES_PER_ISLAND, CITY_SPOTS_PER_ISLAND, VILLAGE_UNLOCK_CONFIG, getVillageUnlockCost, getVillageLevelDef, getVillageTradeRatio } from "../js/game/data/villages.js";
 import { QUEST_DEFS } from "../js/game/quests.js";
 
 test("every island is large with exactly 6 inland villages (unique trades) and 12 coastal city spots", () => {
@@ -116,12 +116,13 @@ test("unique village trade enforced, plus demand, upgrade, reputation takeover, 
   tickState(s, up.upgrade.arrivesAt + 10);
   assert.equal(v.level, 2);
 
-  // Reputation takeover still works on an unprotected Delos village
+  // Reputation cannot take over villages on an island where the player has a city
   const v2 = s.world.villages.filter((x) => x.islandId === "isl_delos")[1];
   s.reputation = 30;
-  const take = applyAction(s, { type: "villageTakeover", villageId: v2.id }, now + 50000);
-  assert.equal(take.ok, true);
-  assert.equal(controlsVillage(s, v2), true);
+  const localTake = applyAction(s, { type: "villageTakeover", villageId: v2.id }, now + 50000);
+  assert.equal(localTake.ok, false);
+  assert.equal(controlsVillage(s, v2), false);
+  assert.equal(s.reputation, 30);
 
   // Successful raid clears defenders on another island's village
   const pv = s.world.villages.find((x) => x.islandId === "isl_paros");
@@ -151,7 +152,7 @@ test("v19 and older saves migrate cleanly to v20 coastal spots and 6 inland vill
   }, now);
 
   assert.equal(old.version, STATE_VERSION);
-  assert.equal(old.version, 20);
+  assert.equal(old.version, 21);
   // Existing city migrated to a coastal spot on Delos
   const c = old.cities.city_1;
   assert.ok(c.spotId && c.spotId.startsWith("spot_delos_"), "City must migrate to a Delos coastal spot");
@@ -161,4 +162,127 @@ test("v19 and older saves migrate cleanly to v20 coastal spots and 6 inland vill
   assert.equal(v1.level, 3, "Existing village level preserved");
   assert.equal(controlsVillage(old, v1), true, "Existing village ownership preserved");
   assert.ok(v1.trade && v1.trade.give && v1.trade.receive, "Migrated village gains unique trade");
+});
+
+test("reputation takeover is only for remote islands and requires cleared defenders", () => {
+  let now = 1_700_000_000_000;
+  const s = createInitialState(now);
+  const city = getActiveCity(s);
+  const [r1, r2, r3] = s.world.villages.filter((v) => v.islandId === "isl_syros");
+  s.reputation = 100;
+
+  const defended = applyAction(s, { type: "villageTakeover", villageId: r1.id }, now);
+  assert.equal(defended.ok, false);
+  assert.match(defended.error, /protected/);
+  assert.equal(applyAction(s, { type: "unlockVillage", villageId: r1.id }, now).ok, false);
+
+  city.units.swordsman = 40;
+  const raid = applyAction(s, { type: "raidVillage", villageId: r1.id, units: { swordsman: 30 } }, now);
+  assert.equal(raid.ok, true);
+  now = raid.movement.arrivesAt + 10;
+  tickState(s, now);
+  assert.equal(r1.defenders, 0);
+
+  // Local unlocks do not increase the reputation cost.
+  const local = s.world.villages.find((v) => v.islandId === city.islandId);
+  assert.equal(applyAction(s, { type: "unlockVillage", villageId: local.id }, now).ok, true);
+  assert.equal(villageClaimCost(s), 8);
+
+  const repBefore = s.reputation;
+  s.reputation = 3;
+  assert.equal(applyAction(s, { type: "villageTakeover", villageId: r1.id }, now).ok, false);
+  s.reputation = repBefore;
+  const t1 = applyAction(s, { type: "villageTakeover", villageId: r1.id }, now);
+  assert.equal(t1.ok, true, t1.error);
+  assert.equal(t1.cost, 8);
+  assert.equal(s.reputation, repBefore - 8);
+  assert.equal(controlsVillage(s, r1), true);
+
+  r2.defenders = 0;
+  const t2 = applyAction(s, { type: "villageTakeover", villageId: r2.id }, now);
+  assert.equal(t2.ok, true, t2.error);
+  assert.equal(t2.cost, 14);
+  assert.equal(villageClaimCost(s), 20);
+  assert.equal(applyAction(s, { type: "villageTakeover", villageId: r3.id }, now).ok, false);
+
+  const quest = QUEST_DEFS.find((q) => q.id === "q_remote_takeover");
+  assert.ok(quest && quest.check(s));
+  assert.equal(VILLAGE_UNLOCK_CONFIG.useReputation, false);
+});
+
+test("remote villages deliver demand, trade and upgrade by sea based on distance", () => {
+  let now = 1_700_000_000_000;
+  const s = createInitialState(now);
+  const city = getActiveCity(s);
+  city.buildings.warehouse.level = 10;
+  city.resources = { wood: 1000, stone: 500, silver: 1000 };
+  s.reputation = 100;
+  const near = s.world.villages.find((v) => v.islandId === "isl_syros");
+  const far = s.world.villages.find((v) => v.islandId === "isl_kos");
+  near.defenders = 0;
+  assert.equal(applyAction(s, { type: "villageTakeover", villageId: near.id }, now).ok, true);
+  const d = getVillageDelivery(s, near);
+  assert.equal(d.remote, true);
+  assert.equal(d.city.id, city.id);
+
+  const before = { ...city.resources };
+  const dem = applyAction(s, { type: "villageDemand", villageId: near.id }, now);
+  assert.equal(dem.ok, true, dem.error);
+  assert.equal(dem.delayed, true);
+  assert.equal(city.resources.wood, before.wood);
+  assert.equal(dem.movement.arrivesAt, now + d.travelSec * 1000);
+  tickState(s, dem.movement.arrivesAt - 1);
+  assert.ok(s.movements.some((m) => m.id === dem.movement.id));
+  now = dem.movement.arrivesAt;
+  tickState(s, now);
+  assert.ok(!s.movements.some((m) => m.id === dem.movement.id));
+  assert.ok(city.resources.wood >= before.wood + dem.gain);
+
+  const givenBefore = city.resources[near.trade.give];
+  const tr = applyAction(s, { type: "villageTrade", villageId: near.id, amount: 100 }, now);
+  assert.equal(tr.ok, true, tr.error);
+  assert.equal(tr.delayed, true);
+  assert.ok(Math.abs(city.resources[near.trade.give] - (givenBefore - 100)) < 1);
+  assert.equal(tr.movement.resources[near.trade.receive], tr.received);
+  assert.equal(tr.travelSec, d.travelSec * 2);
+  now = tr.movement.arrivesAt + 1;
+  tickState(s, now);
+  assert.ok(!s.movements.some((m) => m.id === tr.movement.id));
+
+  const up = applyAction(s, { type: "villageUpgrade", villageId: near.id }, now);
+  assert.equal(up.ok, true, up.error);
+  assert.equal(up.upgrade.arrivesAt, now + (getVillageLevelDef(2).durationSec + d.travelSec) * 1000);
+  tickState(s, up.upgrade.arrivesAt + 1);
+  assert.equal(near.level, 2);
+
+  const distances = [[city, near], [city, far]].map(([a, b]) => Math.hypot(a.x - b.x, a.z - b.z));
+  const farD = getVillageDelivery(s, far);
+  assert.equal(farD.travelSec > d.travelSec, distances[1] > distances[0]);
+
+  // Once the player settles on that island, the village is served locally.
+  s.cities.city_2 = { ...structuredClone(city), id: "city_2", islandId: "isl_syros", x: near.x + 1, z: near.z };
+  assert.equal(getVillageDelivery(s, near, s.cities.city_2).remote, false);
+  assert.equal(controlsVillage(s, near), true);
+});
+
+test("v20 saves migrate to v21 keeping local unlocks and remote villages", () => {
+  const now = 1_700_000_000_000;
+  const s = createInitialState(now);
+  const local = s.world.villages.find((v) => v.islandId === "isl_delos");
+  const remote = s.world.villages.find((v) => v.islandId === "isl_milos");
+  local.owner = "self";
+  remote.owner = "self";
+  s.unlockedVillages = { [local.id]: true, [remote.id]: true };
+  s.reputation = 17;
+  s.version = 20;
+  delete s.takenOverVillages;
+  const m = migrate(JSON.parse(JSON.stringify(s)), now);
+  assert.equal(m.version, STATE_VERSION);
+  assert.equal(m.reputation, 17);
+  assert.equal(controlsVillage(m, m.world.villages.find((v) => v.id === local.id)), true);
+  assert.equal(controlsVillage(m, m.world.villages.find((v) => v.id === remote.id)), true);
+  assert.deepEqual(m.takenOverVillages, { [remote.id]: true });
+  assert.equal(villageClaimCost(m), 14);
+  const again = migrate(JSON.parse(JSON.stringify(m)), now);
+  assert.deepEqual(again.takenOverVillages, m.takenOverVillages);
 });

@@ -337,7 +337,7 @@ function createMoveBadgeSprite(mv, returning) {
   const ctx = canvas.getContext("2d");
   const ringColor = returning ? "#ffe3a3"
     : mv.kind === "support" ? "#4fb3ff"
-    : (mv.kind === "villageTrade" || mv.kind === "villageSupply" || mv.kind === "foundCity" || mv.kind === "villageClaim") ? "#ffd24c"
+    : (mv.kind === "villageTrade" || mv.kind === "villageDelivery" || mv.kind === "villageSupply" || mv.kind === "foundCity" || mv.kind === "villageClaim") ? "#ffd24c"
     : "#ff5a47";
   ctx.beginPath(); ctx.arc(56, 56, 48, 0, Math.PI * 2); ctx.fillStyle = "#ffffff"; ctx.fill();
   ctx.beginPath(); ctx.arc(56, 56, 43, 0, Math.PI * 2); ctx.fillStyle = "#0f2036"; ctx.fill();
@@ -355,7 +355,7 @@ function createMoveBadgeSprite(mv, returning) {
   } else if (mv.kind === "support") {
     ctx.lineWidth = 5; ctx.beginPath(); ctx.arc(56, 56, 20, 0, Math.PI * 2); ctx.stroke();
     ctx.fillStyle = ringColor; ctx.beginPath(); ctx.moveTo(56, 41); ctx.lineTo(66, 66); ctx.lineTo(56, 60); ctx.lineTo(46, 66); ctx.closePath(); ctx.fill();
-  } else if (mv.kind === "villageTrade" || mv.kind === "villageSupply" || mv.kind === "villageClaim" || mv.kind === "foundCity") {
+  } else if (mv.kind === "villageTrade" || mv.kind === "villageDelivery" || mv.kind === "villageSupply" || mv.kind === "villageClaim" || mv.kind === "foundCity") {
     ctx.fillStyle = ringColor; ctx.beginPath(); ctx.ellipse(56, 60, 16, 18, 0, 0, Math.PI * 2); ctx.fill();
     ctx.fillRect(48, 34, 16, 10); ctx.fillRect(44, 30, 24, 5);
   } else {
@@ -824,14 +824,14 @@ export function createWorldMapScene() {
   function movementColor(mv, returning) {
     if (returning) return 0xf3d7a1;
     if (mv.kind === "support") return 0x3b8fd4;
-    if (mv.kind === "villageTrade" || mv.kind === "villageSupply" || mv.kind === "foundCity" || mv.kind === "villageClaim") return 0xe8b942;
+    if (mv.kind === "villageTrade" || mv.kind === "villageDelivery" || mv.kind === "villageSupply" || mv.kind === "foundCity" || mv.kind === "villageClaim") return 0xe8b942;
     return 0xe0463a;
   }
 
   function movementTitle(mv) {
     if (mv.returning) return "Return";
     if (mv.kind === "support") return "Support";
-    if (mv.kind === "villageTrade" || mv.kind === "villageSupply") return "Trade";
+    if (mv.kind === "villageTrade" || mv.kind === "villageDelivery" || mv.kind === "villageSupply") return "Trade";
     if (mv.kind === "foundCity") return "Colony";
     if (mv.kind === "villageClaim") return "Claim";
     if (mv.kind === "villageRaid") return "Raid";
@@ -958,7 +958,10 @@ export function createWorldMapScene() {
       const end = mv.returning ? mv.returnsAt : mv.arrivesAt;
       let t = (now - start) / Math.max(1000, end - start);
       t = THREE.MathUtils.clamp(t, 0, 1);
-      const u = mv.returning ? 1 - t : t;
+      let u = mv.returning ? 1 - t : t;
+      if (mv.kind === "villageDelivery") {
+        u = mv.roundTrip ? (t < 0.5 ? t * 2 : 2 - t * 2) : 1 - t;
+      }
       const pos = curve.getPoint(u);
       const ahead = curve.getPoint(THREE.MathUtils.clamp(u + (mv.returning ? -0.03 : 0.03), 0, 1));
       obj.position.set(pos.x, pos.y + 0.12, pos.z);

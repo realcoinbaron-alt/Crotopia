@@ -95,6 +95,11 @@ function ensureSharedVillages(now = Date.now()) {
       claimedBy: sp.claimedBy === "self" ? null : sp.claimedBy,
     }));
   }
+  for (const [pName, st] of Object.entries(db.players || {})) {
+    for (const v of db.villages) {
+      if (st.takenOverVillages?.[v.id] && !v.takenOverBy) v.takenOverBy = "player:" + pName;
+    }
+  }
   return db.villages;
 }
 
@@ -123,6 +128,7 @@ function projectSharedVillagesToPlayer(pName, st) {
   st.world.villages = db.villages.map((v) => ({
     ...v,
     owner: unlocked[v.id] || v.owner === "player:" + pName ? "self" : v.owner,
+    ...((st.takenOverVillages?.[v.id]) ? { takenOverBy: "self" } : {}),
     cooldownUntil: cds[v.id] || 0,
     upgrade: v.upgrade ? { ...v.upgrade } : null,
   }));
@@ -149,6 +155,10 @@ function commitSharedVillagesFromPlayer(pName, st) {
       changed = true;
     } else {
       if (existing.owner !== normOwner) { existing.owner = normOwner; changed = true; }
+      if (v.takenOverBy === "self" && !existing.takenOverBy) {
+        existing.takenOverBy = "player:" + pName;
+        changed = true;
+      }
       if (existing.level !== v.level) { existing.level = v.level; changed = true; }
       if (existing.defenders !== v.defenders) { existing.defenders = v.defenders; changed = true; }
       if (Math.round(existing.mood) !== Math.round(v.mood)) { existing.mood = v.mood; changed = true; }
@@ -780,12 +790,24 @@ function handlePlayerAction(pName, action, now) {
 
   // Standard pure single-city / AI / village action
   projectSharedVillagesToPlayer(pName, st);
+  if (action.type === "villageTakeover" || action.type === "unlockVillage") {
+    const shared = db.villages.find((v) => v.id === action.villageId);
+    if (!shared) return { ok: false, error: "Unknown farming village" };
+    const local = Object.values(st.cities || {}).some((c) => c.islandId === shared.islandId);
+    if (action.type === "villageTakeover") {
+      if (local) return { ok: false, error: "You have a city on this island. Unlock its villages with resources; reputation is for villages on other islands." };
+      if ((shared.defenders || 0) > 0) return { ok: false, error: "This village is protected. Raid it successfully to clear its defenders first." };
+      if (shared.takenOverBy && shared.takenOverBy !== "player:" + pName) return { ok: false, error: "Another player has already taken over this village." };
+    } else if (!local) {
+      return { ok: false, error: "You need a city on this island to unlock villages with resources. On other islands, use reputation to take them over." };
+    }
+  }
   const result = applyAction(st, action, now);
   const sharedVillageChanged = result.ok && commitSharedVillagesFromPlayer(pName, st);
   ensureSharedWonders(now);
   if (result.ok) {
     saveDb();
-    if (sharedVillageChanged && (action.type === "villageTakeover" || action.type === "foundVillage" || action.type === "villageUpgrade" || action.type === "raidVillage")) {
+    if (sharedVillageChanged && (action.type === "villageTakeover" || action.type === "unlockVillage" || action.type === "foundVillage" || action.type === "villageUpgrade" || action.type === "raidVillage")) {
       broadcastAllSnapshots();
     }
   }
@@ -837,6 +859,12 @@ attachWebSocket(server, (client) => {
       if (msg.units) Object.assign(city.units, msg.units);
       if (msg.researched) Object.assign(city.researched, msg.researched);
       if (msg.resources) Object.assign(city.resources, msg.resources);
+      if (typeof msg.reputation === "number") st.reputation = msg.reputation;
+      if (msg.clearVillageCooldown) {
+        st.villageCooldowns = st.villageCooldowns || {};
+        st.villageCooldowns[msg.clearVillageCooldown] = 0;
+        for (const v of st.world.villages) if (v.id === msg.clearVillageCooldown) v.cooldownUntil = 0;
+      }
       saveDb();
       broadcastAllSnapshots();
       return;

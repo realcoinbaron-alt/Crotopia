@@ -187,7 +187,25 @@ function boot() {
           hud.showToast(`🎯 Tap the highlighted ${BUILDING_DEFS[bId]?.name || bId}!`);
         }
       } else if (target.startsWith("village:")) {
-        const vId = target.slice("village:".length);
+        let vId = target.slice("village:".length);
+        if (q.guide.dynamicRemoteVillage) {
+          const st = store.getState();
+          const home = st.cities[st.activeCityId];
+          const remote = (st.world?.villages || []).filter((v) =>
+            !Object.values(st.cities).some((c) => c.islandId === v.islandId) &&
+            !st.unlockedVillages?.[v.id] && v.owner !== "self" &&
+            !(v.takenOverBy && String(v.takenOverBy).startsWith("player:")));
+          remote.sort((a, b) => {
+            const da = (a.defenders || 0) > 0 ? 1 : 0;
+            const db = (b.defenders || 0) > 0 ? 1 : 0;
+            if (da !== db) return da - db;
+            return Math.hypot(a.x - (home?.x || 0), a.z - (home?.z || 0)) - Math.hypot(b.x - (home?.x || 0), b.z - (home?.z || 0));
+          });
+          if (remote[0]) {
+            vId = remote[0].id;
+            senateUI.setGuideSelector((remote[0].defenders || 0) > 0 ? "[data-open-raid]" : "[data-village-takeover]");
+          }
+        }
         const pos = worldMap.setGuideVillage(store.getState(), vId);
         if (pos) {
           cameraCtrl.glideTo(pos, 32);

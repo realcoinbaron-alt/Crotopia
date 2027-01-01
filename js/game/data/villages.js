@@ -29,7 +29,7 @@ export const VILLAGE_TRADE_PAIRS = [
 /**
  * Grepolis-style per-player village unlocking on an island:
  * 1st village is FREE (0x), each subsequent village costs steeply more resources.
- * Set `useReputation: true` to also require Reputation alongside resources.
+ * Unlocks cost resources only. Reputation is used to take over villages on islands where the player has no city.
  */
 export const VILLAGE_UNLOCK_CONFIG = {
   useReputation: false,
@@ -70,11 +70,14 @@ export function getVillageUpgradeCost(currentLevel) {
   return VILLAGE_LEVELS[next];
 }
 
-/** Reputation cost to take over a village (kept intact while confirming with user). */
+/** Reputation cost to take over a village on an island where the player has no city. */
 export const VILLAGE_CLAIM = {
   baseReputation: 8,
   perControlled: 6,
 };
+
+/** Merchant deliveries to and from remote villages. */
+export const REMOTE_VILLAGE_DELIVERY = { baseSec: 20, secPerDistance: 1.5 };
 
 export function getVillageClaimCost(controlledCount) {
   const n = Math.max(0, Math.floor(Number(controlledCount) || 0));

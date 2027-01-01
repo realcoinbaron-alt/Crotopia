@@ -24,8 +24,8 @@ import {
   getTotalArmyCount,
   getUpgradeCost,
 } from "../game/production.js";
-import { MAX_BUILD_QUEUE, MAX_RECRUIT_QUEUE, canUpgradeVillage, controlsVillage, getActiveCity, ownsCityOnIsland, villageClaimCost, villageUnlockCost, countUnlockedVillagesOnIsland, villageOwnerLabel } from "../game/state.js";
-import { VILLAGE_MAX_LEVEL, getVillageLevelDef, getVillageUpgradeCost , getVillageTradeRatio, VILLAGES_PER_ISLAND } from "../game/data/villages.js";
+import { MAX_BUILD_QUEUE, MAX_RECRUIT_QUEUE, canUpgradeVillage, getVillageDelivery, countTakenOverVillages, controlsVillage, getActiveCity, ownsCityOnIsland, villageClaimCost, villageUnlockCost, countUnlockedVillagesOnIsland, villageOwnerLabel } from "../game/state.js";
+import { VILLAGE_MAX_LEVEL, VILLAGE_CLAIM, getVillageLevelDef, getVillageUpgradeCost , getVillageTradeRatio, VILLAGES_PER_ISLAND } from "../game/data/villages.js";
 import { getAllQuests } from "../game/quests.js";
 import { computeTravelSec } from "../game/combat.js";
 import { computeRankings } from "../game/rankings.js";
@@ -776,7 +776,8 @@ export function createSenateUI(store, { onClose, showToast, onGuideQuest, onSele
     const cur = getVillageLevelDef(v.level);
     const next = getVillageUpgradeCost(v.level);
     const allowed = canUpgradeVillage(state, v);
-    const city = getActiveCity(state);
+    const delivery = getVillageDelivery(state, v, getActiveCity(state));
+    const city = delivery.city;
     const demandNow = Math.round(35 * v.level * cur.demandMult);
     const benefits = `Demand ${demandNow} of each resource · Trade 100 → ${Math.round(100 * cur.tradeRatio)} · Storage ${cur.storage} · Mood +${cur.moodPerMin}/min`;
     let action = "";
@@ -789,12 +790,12 @@ export function createSenateUI(store, { onClose, showToast, onGuideQuest, onSele
       const afford = canAfford(city.resources, next.cost);
       const nb = getVillageLevelDef(v.level + 1);
       action = `
-        <div class="senate-row-effect">Next: Lv.${v.level + 1} · 🪵${next.cost.wood} 🪨${next.cost.stone} 🪙${next.cost.silver} · ${next.durationSec}s delivery</div>
+        <div class="senate-row-effect">Next: Lv.${v.level + 1} · 🪵${next.cost.wood} 🪨${next.cost.stone} 🪙${next.cost.silver} · ${formatDuration(next.durationSec + delivery.travelSec)} delivery</div>
         <div class="senate-row-effect">Then: Demand ${Math.round(35 * (v.level + 1) * nb.demandMult)} · Trade 100 → ${Math.round(100 * nb.tradeRatio)} · Storage ${nb.storage} · Mood +${nb.moodPerMin}/min</div>
         <div class="popup-actions">
           <button class="btn-primary" data-village-upgrade="${v.id}" ${allowed && afford ? "" : "disabled"}>⬆️ Upgrade to Lv.${v.level + 1}</button>
         </div>
-        ${allowed ? "" : `<p class="building-desc">Upgrade needs a city of yours, or an allied city, on this island.</p>`}
+        ${allowed ? "" : `<p class="building-desc">You can only upgrade a village you control.</p>`}
       `;
     }
     return `
@@ -815,48 +816,70 @@ export function createSenateUI(store, { onClose, showToast, onGuideQuest, onSele
     const city = getActiveCity(state);
     const unlockedOnIsland = countUnlockedVillagesOnIsland(state, v.islandId);
     const tr = formatVillageTrade(v);
-    const tradeCard = `
-      <div class="unit-card" style="border-color:rgba(245,200,110,0.45);background:rgba(245,200,110,0.08)">
-        <div class="senate-row-name">⚖️ Unique Village Trade</div>
-        <div class="senate-row-effect">Give <strong>100 ${tr.giveIcon} ${tr.giveLabel}</strong> → Receive <strong>${tr.receivePer100} ${tr.recIcon} ${tr.recLabel}</strong> (ratio 1:${tr.ratio.toFixed(2)})</div>
-      </div>`;
+    const delivery = getVillageDelivery(state, v, city);
+    const island = (state.world?.islands || []).find((i) => i.id === v.islandId);
+    const tradeCard =
+      '<div class="unit-card" style="border-color:rgba(245,200,110,0.45);background:rgba(245,200,110,0.08)">' +
+      '<div class="senate-row-name">⚖️ Unique Village Trade</div>' +
+      '<div class="senate-row-effect">Give <strong>100 ' + tr.giveIcon + ' ' + tr.giveLabel + '</strong> → Receive <strong>' + tr.receivePer100 + ' ' + tr.recIcon + ' ' + tr.recLabel + '</strong> (ratio 1:' + tr.ratio.toFixed(2) + ')</div>' +
+      '</div>';
+
+    let deliveryCard = "";
+    if (delivery.remote) {
+      const pending = (state.movements || []).filter((m) => m.kind === "villageDelivery" && m.villageId === v.id);
+      deliveryCard =
+        '<div class="unit-card"><div class="senate-row-name">⛵ Sea delivery · ' + (island ? island.name : "Other island") + '</div>' +
+        '<div class="senate-row-effect">Served by your nearest city, <strong>' + (delivery.city?.name || "your city") + '</strong>. ' +
+        'Tribute arrives in ' + formatDuration(delivery.travelSec) + '; traded goods return in ' + formatDuration(delivery.travelSec * 2) + '.</div>' +
+        pending.map((m) => '<div class="senate-row-effect">🚢 ' + (m.purpose === "trade" ? "Trade goods" : "Tribute") + ' arriving in ' + formatLeft(Math.max(0, m.arrivesAt - Date.now())) + '</div>').join("") +
+        '</div>';
+    }
 
     if (controlsVillage(state, v)) {
-      return `${tradeCard}<div class="senate-row-effect" style="margin-top:4px">✅ Unlocked by you (${unlockedOnIsland}/${VILLAGES_PER_ISLAND} on this island)</div>`;
+      const label = state.takenOverVillages?.[v.id]
+        ? "✅ Taken over by you"
+        : "✅ Unlocked by you (" + unlockedOnIsland + "/" + VILLAGES_PER_ISLAND + " on this island)";
+      return tradeCard + '<div class="senate-row-effect" style="margin-top:4px">' + label + '</div>' + deliveryCard;
+    }
+
+    const local = ownsCityOnIsland(state, v.islandId);
+    if (!local) {
+      const repCost = villageClaimCost(state);
+      const haveRep = Math.max(0, Number(state.reputation) || 0);
+      const defended = (v.defenders || 0) > 0;
+      const heldByOther = Boolean(v.takenOverBy && String(v.takenOverBy).startsWith("player:"));
+      const canTakeover = !defended && !heldByOther && haveRep >= repCost;
+      const count = countTakenOverVillages(state);
+      return tradeCard +
+        '<div class="unit-card"><div class="senate-row-name">🏛️ Reputation Take-Over</div>' +
+        '<div class="senate-row-effect">You have no city on ' + (island ? island.name : "this island") + '. Reputation takes over villages on other islands.</div>' +
+        (heldByOther
+          ? '<p class="building-desc">' + villageOwnerLabel(state, { ...v, owner: v.takenOverBy }) + ' has already taken over this village.</p>'
+          : '<p class="building-desc">' + (defended
+            ? '🛡️ Protected by ' + v.defenders + ' defenders. Win a raid to clear them before taking over.'
+            : '✅ Unprotected. You can take over this village now.') + '</p>') +
+        reputationNote(state, repCost) +
+        '<div class="senate-row-effect">You have taken over ' + count + ' remote village' + (count === 1 ? '' : 's') + '. Each further take-over costs ' + VILLAGE_CLAIM.perControlled + ' more reputation.</div>' +
+        '<div class="popup-actions"><button class="btn-primary" data-village-takeover="' + v.id + '" ' + (canTakeover ? '' : 'disabled') + '>Take over (' + repCost + ' reputation)</button></div>' +
+        '</div>' + deliveryCard;
     }
 
     const uCost = villageUnlockCost(state, v.islandId);
-    const local = ownsCityOnIsland(state, v.islandId);
     const affordRes = uCost.isFree || canAfford(city.resources, uCost);
     const haveRep = Math.max(0, Number(state.reputation) || 0);
     const affordRep = uCost.reputation <= 0 || haveRep >= uCost.reputation;
     const canUnlock = local && affordRes && affordRep;
     const costLabel = uCost.isFree
       ? "FREE (1st village on island)"
-      : `🪵${uCost.wood} 🪨${uCost.stone} 🪙${uCost.silver}${uCost.reputation > 0 ? ` + ${uCost.reputation} Rep` : ""}`;
+      : "🪵" + uCost.wood + " 🪨" + uCost.stone + " 🪙" + uCost.silver + (uCost.reputation > 0 ? " + " + uCost.reputation + " Rep" : "");
 
-    const repCost = villageClaimCost(state);
-    const defended = (v.defenders || 0) > 0;
-    const canTakeover = !defended && local && haveRep >= repCost;
-
-    return `
-      ${tradeCard}
-      <div class="unit-card">
-        <div class="senate-row-name">🔒 Unlock Village (${unlockedOnIsland}/${VILLAGES_PER_ISLAND} on this island)</div>
-        <div class="senate-row-effect">Cost: <strong>${costLabel}</strong></div>
-        ${local ? "" : `<p class="building-desc">Found or conquer a city on this island first to unlock its inland villages.</p>`}
-        <div class="popup-actions">
-          <button class="btn-primary" data-unlock-village="${v.id}" ${canUnlock ? "" : "disabled"}>${uCost.isFree ? "✨ Unlock Village (FREE)" : `🏗️ Unlock Village (${costLabel})`}</button>
-        </div>
-      </div>
-      ${!defended && local ? `
-      <div class="unit-card" style="opacity:0.88">
-        <div class="senate-row-name">🏛️ Reputation Take-Over</div>
-        ${reputationNote(state, repCost)}
-        <div class="popup-actions">
-          <button class="btn-secondary" data-village-takeover="${v.id}" ${canTakeover ? "" : "disabled"}>Take over (${repCost} reputation)</button>
-        </div>
-      </div>` : ""}`;
+    return tradeCard +
+      '<div class="unit-card"><div class="senate-row-name">🔒 Unlock Village (' + unlockedOnIsland + '/' + VILLAGES_PER_ISLAND + ' on this island)</div>' +
+      '<div class="senate-row-effect">Cost: <strong>' + costLabel + '</strong></div>' +
+      '<div class="senate-row-effect">Villages on islands where you have a city unlock with resources only.</div>' +
+      '<div class="popup-actions"><button class="btn-primary" data-unlock-village="' + v.id + '" ' + (canUnlock ? '' : 'disabled') + '>' +
+      (uCost.isFree ? "✨ Unlock Village (FREE)" : "🏗️ Unlock Village (" + costLabel + ")") +
+      '</button></div></div>';
   }
 
   function renderVillageSpotView(state, spotId) {
@@ -879,7 +902,7 @@ export function createSenateUI(store, { onClose, showToast, onGuideQuest, onSele
         <button class="btn-close" data-close="true" aria-label="Close">✕</button>
       </div>
       <div class="popup-body">
-        <p class="building-desc">Found a new farming village here. You must own a city on this island. The reputation cost rises with each village you already control.</p>
+        <p class="building-desc">Unlock existing farming villages with resources on islands where you have a city.</p>
         ${local ? "" : `<p class="building-desc">You can only found a village on an island where you own a city.</p>`}
         ${reputationNote(state, cost)}
         <div class="popup-actions">
@@ -974,7 +997,7 @@ export function createSenateUI(store, { onClose, showToast, onGuideQuest, onSele
               <button class="btn-primary" data-vtrade="${v.id}:${tr.give}:${tr.receive}">⚖️ Trade 100 ${tr.giveIcon} ${tr.giveLabel} → ${tr.receivePer100} ${tr.recIcon} ${tr.recLabel}</button>
             </div>`;
         })()}` : `
-        <p class="building-desc">Unlock this village above to demand tribute, trade its unique resource offer, and upgrade it — or raid it for plunder.</p>
+        <p class="building-desc">${(ownsCityOnIsland(state, v.islandId) ? "Unlock this village above to demand tribute, trade its unique resource offer, and upgrade it — or raid it for plunder." : "Once taken over, this village gives you tribute, its unique trade, and upgrades by sea delivery. Raid it to clear defenders or take plunder.")}</p>
         <div class="popup-actions">
           <button class="btn-primary" data-open-raid="${v.id}" style="background:linear-gradient(180deg,#d9534f,#a8322e);color:#fff">⚔️ Raid</button>
         </div>`}
@@ -2065,7 +2088,7 @@ export function createSenateUI(store, { onClose, showToast, onGuideQuest, onSele
     const vDem = e.target.closest("[data-village-demand]");
     if (vDem) {
       const res = store.dispatch({ type: "villageDemand", villageId: vDem.getAttribute("data-village-demand") });
-      showToast?.(res.ok ? `🌾 Demanded +${res.gain} wood/stone!` : res.error);
+      showToast?.(res.ok ? (res.delayed ? "⛵ Tribute sailing to " + res.movement.toName + " · " + formatDuration(res.travelSec) : "🌾 Demanded +" + res.gain + " wood/stone!") : res.error);
       render(store.getState());
       return;
     }
@@ -2080,7 +2103,7 @@ export function createSenateUI(store, { onClose, showToast, onGuideQuest, onSele
     if (vTr) {
       const [villageId, give, receive] = vTr.getAttribute("data-vtrade").split(":");
       const res = store.dispatch({ type: "villageTrade", villageId, give, receive, amount: 100 });
-      showToast?.(res.ok ? `⚖️ Traded 100 ${give} → ${res.received} ${receive}!` : res.error);
+      showToast?.(res.ok ? (res.delayed ? "⛵ Trade goods returning in " + formatDuration(res.travelSec) : "⚖️ Traded 100 " + give + " → " + res.received + " " + receive + "!") : res.error);
       if (res.ok) { close(); onMovementStarted?.(res); }
       render(store.getState());
       return;

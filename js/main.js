@@ -1,3 +1,4 @@
+import { createSettings } from "./ui/settings.js";
 import { canChooseStartingIsland } from './game/state.js';
 import * as THREE from "three";
 import { createGameStore, getActiveCity } from "./game/state.js";
@@ -527,6 +528,12 @@ function boot() {
     audioBtn.textContent = isMuted ? "🔇" : "🔊";
   });
   document.getElementById("game-root").appendChild(audioBtn);
+  createSettings({
+    audio,
+    onAudioChange: (isMuted) => {
+      audioBtn.textContent = isMuted ? "🔇" : "🔊";
+    },
+  });
 
   // Dev shortcut: ?debug=levels (local only, off by default, never sent to server)
   if (debugLevels) {

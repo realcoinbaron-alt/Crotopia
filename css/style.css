@@ -1497,3 +1497,76 @@ html, body {
 .production-breakdown-header button { border: 0; background: transparent; color: #3b2a17; font-size: 18px; cursor: pointer; }
 .island-start-chip { position: absolute; left: 12px; bottom: calc(var(--bottom-hud-height, 100px) + 10px); z-index: 25; border: 1px solid #c9a45b; border-radius: 18px; background: rgba(13,30,50,.9); color: #fff4d6; padding: 8px 12px; font: 600 12px system-ui,sans-serif; cursor: pointer; }
 .island-start-chip.hidden { display: none; }
+
+/* Settings, reset confirmation and update notification */
+.map-fab#settings-fab {
+  top: calc(max(10px, env(safe-area-inset-top)) + 106px);
+  right: max(10px, env(safe-area-inset-right));
+  bottom: auto;
+  left: auto;
+  width: 44px;
+  height: 44px;
+  padding: 0;
+  justify-content: center;
+  font-size: 20px;
+}
+.settings-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 180;
+  display: flex;
+  align-items: flex-start;
+  justify-content: flex-end;
+  padding: calc(max(10px, env(safe-area-inset-top)) + 54px) max(10px, env(safe-area-inset-right)) 16px;
+  background: rgba(4, 12, 24, .58);
+  box-sizing: border-box;
+}
+.settings-panel {
+  width: 100%;
+  max-width: 320px;
+  max-height: 100%;
+  overflow-y: auto;
+  box-sizing: border-box;
+  padding: 16px;
+  border: 1.5px solid var(--border-gold, #c9a45b);
+  border-radius: 14px;
+  background: #102a43;
+  color: #f8f2e4;
+  box-shadow: 0 12px 36px rgba(0,0,0,.5);
+  font: 14px system-ui, sans-serif;
+}
+.settings-panel h2 { margin: 0 0 14px; font-size: 20px; color: #f8e5b0; }
+.settings-panel p { line-height: 1.45; margin: 0 0 16px; }
+.settings-button {
+  display: block;
+  width: 100%;
+  min-height: 44px;
+  margin-top: 8px;
+  padding: 10px 12px;
+  border-radius: 9px;
+  border: 1px solid rgba(232,185,66,.65);
+  background: #1c3d5e;
+  color: #fff4d6;
+  font: 700 14px system-ui, sans-serif;
+  cursor: pointer;
+}
+.settings-danger { background: #782f29; border-color: #d98b70; color: #fff; }
+.settings-version { margin-top: 14px; color: #c5ced8; font-size: 11px; text-align: center; overflow-wrap: anywhere; }
+#update-toast {
+  position: fixed;
+  z-index: 200;
+  left: 50%;
+  bottom: calc(var(--bottom-hud-height, 100px) + max(16px, env(safe-area-inset-bottom)));
+  transform: translateX(-50%);
+  width: max-content;
+  max-width: calc(100vw - 24px);
+  min-height: 44px;
+  padding: 10px 16px;
+  border: 1.5px solid #f5d58b;
+  border-radius: 22px;
+  background: #102a43;
+  color: #fff4d6;
+  box-shadow: 0 5px 18px rgba(0,0,0,.45);
+  font: 700 13px system-ui, sans-serif;
+  cursor: pointer;
+}

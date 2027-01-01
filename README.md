@@ -25,6 +25,27 @@ A mobile-first 3D Greek island strategy game inspired by Grepolis, built with va
 - **Deterministic Seeded RNG (`js/game/rng.js`):** Combat luck and random spells use a Mulberry32 PRNG seeded in `state.rngSeed`.
 - **Versioned Save Schema:** Persisted under `localStorage.crotopia_state` with `migrate()` (including automatic import of legacy `grepolis_polis_state_v1` saves).
 
+## Deploying Updates and Starting Fresh
+
+Before **every commit**, run:
+
+```bash
+node scripts/stamp-version.mjs
+git add index.html js/version.js version.json
+```
+
+The script writes a unique UTC timestamp and the previous commit's short hash, and versions the stylesheet, entry module and all ES module imports. Node and the multiplayer server continue to use the unchanged relative imports. Check consistency with ```node scripts/stamp-version.mjs --check```.
+
+To stamp commits automatically in a local checkout:
+
+```bash
+git config core.hooksPath scripts/hooks
+```
+
+The game checks ```version.json``` without using the cache and offers an update when a newer build is deployed. Crotopia does not use a service worker.
+
+To delete the game saved in this browser and restart the tutorial, open [Crotopia fresh start](https://realcoinbaron-alt.github.io/Crotopia/?reset=1), or tap the gear button below the sound button and choose **Reset game**. This removes local Crotopia data only and does not delete multiplayer progress stored on a server.
+
 ## Running Locally
 ```bash
 # Static client (local single-player simulation)

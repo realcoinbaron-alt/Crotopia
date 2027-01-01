@@ -1505,7 +1505,7 @@ export function createWorldMapScene() {
       if (!update._hudRects || nowPerf - (update._hudAt || 0) > 180) {
         update._hudAt = nowPerf;
         const rects = [];
-        for (const sel of ["#hud-bar", "#quest-widget", "#audio-fab", "#bottom-hud", "#movements-panel"]) {
+        for (const sel of ["#hud-bar", "#quest-widget", "#audio-fab", "#settings-fab", "#bottom-hud", "#movements-panel"]) {
           const el = document.querySelector(sel);
           if (!el) continue;
           const cs = getComputedStyle(el);

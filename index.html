@@ -7,13 +7,252 @@
   <meta name="theme-color" content="#102a43" />
   <title>Crotopia — Mediterranean Island Strategy</title>
   <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🏛️</text></svg>" />
-  <link rel="stylesheet" href="css/style.css" />
-  <script type="importmap">
-    {
-      "imports": {
-        "three": "https://unpkg.com/three@0.160.0/build/three.module.js"
+  <!-- crotopia-build:start -->
+  <meta name="crotopia-version" content="20270101T233021629-1f28db6" />
+  <link rel="stylesheet" id="game-stylesheet" href="./css/style.css?v=20270101T233021629-1f28db6" />
+  <script type="application/json" id="crotopia-build">{"version":"20270101T233021629-1f28db6","modules":["js/audio/sound.js","js/controls/camera.js","js/game/boosters.js","js/game/combat.js","js/game/data/boosters.js","js/game/data/buildings.js","js/game/data/gods.js","js/game/data/islands.js","js/game/data/landmarks.js","js/game/data/reputation.js","js/game/data/research.js","js/game/data/stories.js","js/game/data/training.js","js/game/data/units.js","js/game/data/villages.js","js/game/data/wonders.js","js/game/debug-wonders.js","js/game/espionage.js","js/game/landmarks.js","js/game/production.js","js/game/quests.js","js/game/rankings.js","js/game/rng.js","js/game/state.js","js/game/stories.js","js/game/training.js","js/game/wonders.js","js/game/world.js","js/main.js","js/net/client.js","js/render/building-levels.js","js/render/buildings.js","js/render/island.js","js/render/landmarks.js","js/render/npcs.js","js/render/roof-icons.js","js/render/roof-pictograms.js","js/render/units.js","js/render/villages.js","js/render/worldmap.js","js/ui/hud.js","js/ui/landmarks.js","js/ui/senate.js","js/ui/settings.js","js/ui/stories.js","js/ui/tutorial.js","js/version.js"]}</script>
+  <!-- crotopia-build:end -->
+  <script id="crotopia-bootstrap">
+  (() => {
+    const base = new URL("./", location.href);
+    const HANDOFF = "crotopia_reload";
+    const isGameKey = (key) => key != null && /^(crotopia|grepolis)([-_.:]|$)/i.test(key);
+    const embedded = JSON.parse(document.getElementById("crotopia-build").textContent);
+    let build = embedded;
+    let latest = null;
+    let channel = null;
+
+    function keys(storage) {
+      const result = [];
+      for (let i = 0; i < storage.length; i++) {
+        const key = storage.key(i);
+        if (isGameKey(key)) result.push(key);
+      }
+      return result;
+    }
+
+    function clearGameStorage() {
+      // Only remove Crotopia data; other projects on this GitHub Pages origin stay intact.
+      for (const name of ["localStorage", "sessionStorage"]) {
+        let storage;
+        try { storage = window[name]; } catch (e) { continue; }
+        if (!storage) continue;
+        for (const key of keys(storage)) storage.removeItem(key);
       }
     }
+
+    const originalSetItem = Storage.prototype.setItem;
+    Storage.prototype.setItem = function (key, value) {
+      if (window.__CROTOPIA_RESETTING__ && isGameKey(String(key))) return;
+      return originalSetItem.call(this, key, value);
+    };
+    const originalRemoveItem = Storage.prototype.removeItem;
+    Storage.prototype.removeItem = function (key) {
+      if (window.__CROTOPIA_RESETTING__ && isGameKey(String(key))) return;
+      return originalRemoveItem.call(this, key);
+    };
+
+    function timeout(promise, ms) {
+      return Promise.race([
+        promise,
+        new Promise((resolve) => setTimeout(() => resolve(null), ms)),
+      ]);
+    }
+
+    async function fetchLatest() {
+      const url = new URL("version.json", base);
+      url.searchParams.set("_", String(Date.now()));
+      const response = await fetch(url.href, { cache: "no-store" });
+      if (!response.ok) throw new Error("Version check failed: " + response.status);
+      const data = await response.json();
+      if (!data || typeof data.version !== "string") throw new Error("Invalid version data");
+      return data;
+    }
+
+    async function refreshDocumentCache() {
+      const urls = new Set([base.href, new URL("index.html", base).href]);
+      await Promise.all([...urls].map(async (url) => {
+        try {
+          const response = await fetch(url, { cache: "reload" });
+          await response.text();
+        } catch {}
+      }));
+      if (navigator.serviceWorker) {
+        try {
+          const regs = await navigator.serviceWorker.getRegistrations();
+          await Promise.all(regs.filter((r) => r.scope === base.href || r.scope.startsWith(base.href)).map((r) => r.unregister()));
+        } catch {}
+      }
+    }
+
+    async function restart(reset) {
+      if (window.__CROTOPIA_NAVIGATING__) return;
+      window.__CROTOPIA_NAVIGATING__ = true;
+      if (reset) {
+        window.__CROTOPIA_RESETTING__ = true;
+        try {
+          clearGameStorage();
+          channel?.postMessage("reset");
+        } catch (e) {
+          window.__CROTOPIA_RESETTING__ = false;
+          window.__CROTOPIA_NAVIGATING__ = false;
+          alert("Crotopia could not clear this browser's saved game. Please allow site storage and try again.");
+          return;
+        }
+      }
+
+      const [fresh] = await Promise.all([
+        timeout(fetchLatest().catch(() => null), 5000),
+        timeout(refreshDocumentCache(), 5000),
+      ]);
+
+      if (reset) {
+        try { clearGameStorage(); } catch {}
+      }
+      const target = new URL(base.href);
+      if (!reset) {
+        const current = new URL(location.href);
+        target.search = current.search;
+        target.hash = current.hash;
+        target.searchParams.delete("_reload");
+        target.searchParams.delete("reset");
+      }
+      // A new document URL bypasses a cached copy of the main page.
+      const nonce = String(Date.now()) + Math.random().toString(36).slice(2, 7);
+      target.searchParams.set("_reload", nonce);
+      const next = fresh || latest;
+      try {
+        originalSetItem.call(sessionStorage, HANDOFF, JSON.stringify({
+          nonce,
+          reset,
+          previous: build.version,
+          build: next && Array.isArray(next.modules) ? { version: next.version, modules: next.modules } : null,
+        }));
+      } catch {}
+      location.replace(target.href);
+    }
+
+    try {
+      if ("BroadcastChannel" in window) {
+        channel = new BroadcastChannel("crotopia-reset");
+        channel.onmessage = (event) => {
+          if (event.data !== "reset" || window.__CROTOPIA_RESETTING__) return;
+          window.__CROTOPIA_RESETTING__ = true;
+          // Reload this other tab as a fresh game without deleting the new game again.
+          const target = new URL(base.href);
+          location.replace(target.href);
+        };
+      }
+    } catch {}
+
+    const params = new URLSearchParams(location.search);
+    let handoff = null;
+    if (params.get("reset") === "1") {
+      restart(true);
+      return;
+    }
+
+    if (params.has("_reload")) {
+      try {
+        handoff = JSON.parse(sessionStorage.getItem(HANDOFF) || "null");
+        originalRemoveItem.call(sessionStorage, HANDOFF);
+      } catch {}
+      if (handoff && handoff.nonce !== params.get("_reload")) handoff = null;
+      const clean = new URL(location.href);
+      clean.searchParams.delete("_reload");
+      history.replaceState(history.state, "", clean.pathname + clean.search + clean.hash);
+      if (handoff?.reset) {
+        try { clearGameStorage(); } catch {}
+      }
+      // The explicit update or reset must load the version that was just fetched.
+      if (handoff?.build) {
+        const requested = handoff.build;
+        if (embedded.version === requested.version) build = embedded;
+        else if (embedded.version === handoff.previous) build = requested;
+        else if (requested.version > embedded.version) build = requested;
+      }
+      // Refresh the normal page as well, so a later visit to the clean URL gets new HTML.
+      fetch(base.href, { cache: "reload" }).then((r) => r.text()).catch(() => {});
+    }
+
+    window.CROTOPIA_UPDATE = {
+      get version() { return build.version; },
+      reset: () => restart(true),
+      update: () => restart(false),
+    };
+
+    const stylesheet = document.getElementById("game-stylesheet");
+    const css = new URL("css/style.css?v=" + encodeURIComponent(build.version), base).href;
+    if (stylesheet && stylesheet.href !== css) stylesheet.href = css;
+
+    const imports = { three: "https://unpkg.com/three@0.160.0/build/three.module.js" };
+    for (const module of build.modules) {
+      imports["./" + module] = "./" + module + "?v=" + encodeURIComponent(build.version);
+    }
+    // Scopes cover both the initial HTML document and versioned modules referring to other modules.
+    const map = document.createElement("script");
+    map.type = "importmap";
+    map.id = "crotopia-importmap";
+    map.textContent = JSON.stringify({
+      imports,
+      scopes: {
+        "./js/": Object.fromEntries(Object.entries(imports).filter(([key]) => key !== "three")),
+      },
+    });
+    document.head.appendChild(map);
+
+    function showUpdate() {
+      if (document.getElementById("update-toast")) return;
+      if (!document.body) {
+        document.addEventListener("DOMContentLoaded", showUpdate, { once: true });
+        return;
+      }
+      const toast = document.createElement("button");
+      toast.id = "update-toast";
+      toast.type = "button";
+      toast.setAttribute("role", "status");
+      toast.textContent = "New version available, tap to update";
+      toast.addEventListener("click", () => {
+        toast.disabled = true;
+        toast.textContent = "Updating…";
+        restart(false);
+      });
+      document.body.appendChild(toast);
+    }
+
+    let checking = false;
+    async function checkVersion() {
+      if (checking || window.__CROTOPIA_NAVIGATING__) return;
+      checking = true;
+      try {
+        latest = await fetchLatest();
+        if (latest.version !== build.version) showUpdate();
+      } catch {
+        // Offline play can continue with the loaded version.
+      } finally {
+        checking = false;
+      }
+    }
+    checkVersion();
+    document.addEventListener("visibilitychange", () => {
+      if (document.visibilityState === "visible") checkVersion();
+    });
+    setInterval(checkVersion, 60000);
+
+    window.addEventListener("pageshow", (event) => {
+      if (event.persisted) {
+        if (window.__CROTOPIA_RESETTING__ || window.__CROTOPIA_NAVIGATING__) location.replace(base.href);
+        else checkVersion();
+      }
+    });
+
+    document.addEventListener("DOMContentLoaded", () => {
+      const script = document.createElement("script");
+      script.type = "module";
+      script.src = new URL("js/main.js?v=" + encodeURIComponent(build.version), base).href;
+      document.body.appendChild(script);
+    }, { once: true });
+  })();
   </script>
 </head>
 <body>
@@ -81,6 +320,5 @@
     </div>
   </div>
 
-  <script type="module" src="js/main.js"></script>
 </body>
 </html>

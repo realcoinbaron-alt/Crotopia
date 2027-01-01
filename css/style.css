@@ -1165,3 +1165,16 @@ html, body {
 .unit-name-row { display: flex; align-items: center; gap: 8px; }
 .unit-thumb { width: 42px; height: 42px; border-radius: 10px; background: radial-gradient(circle at 50% 35%, #2b4c72, #102136); border: 1px solid rgba(232,185,66,0.45); object-fit: contain; flex: 0 0 42px; }
 .unit-thumb-fallback { display: inline-flex; align-items: center; justify-content: center; width: 42px; height: 42px; border-radius: 10px; background: rgba(16,33,54,0.6); font-size: 20px; }
+
+/* Tech tree */
+.tech-tree { display: flex; gap: 8px; overflow-x: auto; padding-bottom: 8px; scroll-snap-type: x proximity; -webkit-overflow-scrolling: touch; }
+.tech-branch { flex: 0 0 168px; scroll-snap-align: start; background: rgba(255,255,255,.35); border: 1px solid #c9a86a; border-radius: 10px; padding: 6px; }
+.tech-branch-title { font-weight: bold; text-align: center; margin-bottom: 6px; font-family: Georgia, serif; }
+.tech-node { border: 1px solid #b89a62; border-radius: 8px; padding: 6px; background: #fbf3df; font-size: 11px; }
+.tech-node.done { background: #e3f0d8; border-color: #6a9a4a; }
+.tech-node.locked { opacity: .72; }
+.tech-node-name { font-weight: bold; font-size: 12px; }
+.tech-node-desc { margin: 2px 0; }
+.tech-node-meta, .tech-req { color: #6b5028; font-size: 10px; }
+.tech-link { text-align: center; color: #a07a3a; line-height: 12px; }
+.tech-node .btn-train { margin-top: 4px; }

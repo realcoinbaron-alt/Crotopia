@@ -2,6 +2,13 @@
  * Pure Academy Research tech tree data table.
  */
 
+export const RESEARCH_BRANCHES = [
+  { id: "economy", name: "Economy", icon: "🌾" },
+  { id: "military", name: "Military", icon: "⚔️" },
+  { id: "naval", name: "Naval", icon: "⛵" },
+  { id: "divine", name: "Divine & Civic", icon: "🏛️" },
+];
+
 export const RESEARCH_ORDER = [
   "slinger_tactics",
   "booty",
@@ -12,11 +19,17 @@ export const RESEARCH_ORDER = [
   "phalanx",
   "shipwright",
   "conquest",
+  "irrigation", "coinage", "masonry", "trade_routes",
+  "conscription", "hoplite_drill", "siegecraft", "cryptography",
+  "navigation", "bireme_hulls", "cartography",
+  "mysteries", "rhetoric", "diplomacy",
 ];
 
 export const RESEARCH_DEFS = {
   slinger_tactics: {
     id: "slinger_tactics",
+    branch: "military",
+    requires: [],
     name: "Ballistics",
     icon: "🎯",
     minAcademy: 1,
@@ -27,6 +40,8 @@ export const RESEARCH_DEFS = {
   },
   booty: {
     id: "booty",
+    branch: "military",
+    requires: [],
     name: "Booty",
     icon: "💰",
     minAcademy: 1,
@@ -37,6 +52,8 @@ export const RESEARCH_DEFS = {
   },
   architecture: {
     id: "architecture",
+    branch: "economy",
+    requires: [],
     name: "Architecture",
     icon: "📐",
     minAcademy: 2,
@@ -47,6 +64,8 @@ export const RESEARCH_DEFS = {
   },
   crane: {
     id: "crane",
+    branch: "economy",
+    requires: [],
     name: "Crane",
     icon: "🏗️",
     minAcademy: 2,
@@ -57,6 +76,8 @@ export const RESEARCH_DEFS = {
   },
   ceramics: {
     id: "ceramics",
+    branch: "economy",
+    requires: [],
     name: "Ceramics",
     icon: "🏺",
     minAcademy: 3,
@@ -67,6 +88,8 @@ export const RESEARCH_DEFS = {
   },
   plow: {
     id: "plow",
+    branch: "economy",
+    requires: [],
     name: "Plow",
     icon: "🌾",
     minAcademy: 3,
@@ -77,6 +100,8 @@ export const RESEARCH_DEFS = {
   },
   phalanx: {
     id: "phalanx",
+    branch: "military",
+    requires: [],
     name: "Phalanx",
     icon: "🛡️",
     minAcademy: 4,
@@ -87,6 +112,8 @@ export const RESEARCH_DEFS = {
   },
   shipwright: {
     id: "shipwright",
+    branch: "naval",
+    requires: [],
     name: "Shipwright",
     icon: "⛵",
     minAcademy: 4,
@@ -97,6 +124,8 @@ export const RESEARCH_DEFS = {
   },
   conquest: {
     id: "conquest",
+    branch: "naval",
+    requires: [],
     name: "Conquest",
     icon: "👑",
     minAcademy: 5,
@@ -105,4 +134,19 @@ export const RESEARCH_DEFS = {
     durationSec: 30,
     description: "Enables Colony Ships to conquer rival cities and found new Polis.",
   },
+
+  irrigation: { id: "irrigation", name: "Irrigation", icon: "💧", branch: "economy", requires: ["plow"], minAcademy: 5, rpCost: 5, cost: { wood: 420, stone: 300, silver: 260 }, durationSec: 40, description: "+8% wood and stone production." },
+  coinage: { id: "coinage", name: "Coinage", icon: "🪙", branch: "economy", requires: ["ceramics"], minAcademy: 6, rpCost: 6, cost: { wood: 380, stone: 420, silver: 500 }, durationSec: 48, description: "+10% silver production." },
+  masonry: { id: "masonry", name: "Masonry", icon: "🧱", branch: "economy", requires: ["crane"], minAcademy: 7, rpCost: 7, cost: { wood: 600, stone: 700, silver: 450 }, durationSec: 60, description: "Building upgrades cost 8% less stone." },
+  trade_routes: { id: "trade_routes", name: "Trade Routes", icon: "🐫", branch: "economy", requires: ["coinage"], minAcademy: 9, rpCost: 8, cost: { wood: 900, stone: 800, silver: 1100 }, durationSec: 80, description: "Village trade returns 10% more resources." },
+  conscription: { id: "conscription", name: "Conscription", icon: "📯", branch: "military", requires: ["phalanx"], minAcademy: 6, rpCost: 6, cost: { wood: 520, stone: 380, silver: 460 }, durationSec: 50, description: "Land units train 12% faster." },
+  hoplite_drill: { id: "hoplite_drill", name: "Hoplite Drill", icon: "🛡️", branch: "military", requires: ["phalanx"], minAcademy: 7, rpCost: 7, cost: { wood: 640, stone: 520, silver: 600 }, durationSec: 60, description: "+8% defense for all defending land troops." },
+  siegecraft: { id: "siegecraft", name: "Siegecraft", icon: "🏰", branch: "military", requires: ["conscription"], minAcademy: 9, rpCost: 8, cost: { wood: 1100, stone: 900, silver: 800 }, durationSec: 85, description: "Catapults deal double wall damage." },
+  cryptography: { id: "cryptography", name: "Cryptography", icon: "🗝️", branch: "military", requires: ["hoplite_drill"], minAcademy: 10, rpCost: 9, cost: { wood: 900, stone: 900, silver: 1300 }, durationSec: 95, description: "+15% espionage success chance." },
+  navigation: { id: "navigation", name: "Navigation", icon: "🧭", branch: "naval", requires: ["shipwright"], minAcademy: 6, rpCost: 6, cost: { wood: 560, stone: 340, silver: 480 }, durationSec: 52, description: "Sea travel is 10% faster." },
+  bireme_hulls: { id: "bireme_hulls", name: "Reinforced Hulls", icon: "🚢", branch: "naval", requires: ["navigation"], minAcademy: 8, rpCost: 7, cost: { wood: 820, stone: 520, silver: 700 }, durationSec: 70, description: "+10% naval attack and defense." },
+  cartography: { id: "cartography", name: "Cartography", icon: "🗺️", branch: "naval", requires: ["conquest"], minAcademy: 10, rpCost: 9, cost: { wood: 1200, stone: 900, silver: 1200 }, durationSec: 100, description: "Colony ships travel 20% faster." },
+  mysteries: { id: "mysteries", name: "Eleusinian Mysteries", icon: "🕯️", branch: "divine", requires: [], minAcademy: 3, rpCost: 4, cost: { wood: 220, stone: 240, silver: 300 }, durationSec: 26, description: "+10% favor production." },
+  rhetoric: { id: "rhetoric", name: "Rhetoric", icon: "🗣️", branch: "divine", requires: ["mysteries"], minAcademy: 6, rpCost: 6, cost: { wood: 480, stone: 460, silver: 620 }, durationSec: 55, description: "+10% reputation gained from battles." },
+  diplomacy: { id: "diplomacy", name: "Diplomacy", icon: "🕊️", branch: "divine", requires: ["rhetoric"], minAcademy: 8, rpCost: 8, cost: { wood: 800, stone: 760, silver: 1000 }, durationSec: 80, description: "Farming villages recover mood 15% faster." },
 };

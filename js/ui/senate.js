@@ -8,6 +8,7 @@ import {
   NAVAL_UNIT_ORDER,
   RESEARCH_DEFS,
   RESEARCH_ORDER,
+  RESEARCH_BRANCHES,
   UNIT_DEFS,
   canAfford,
   checkBuildingRequirements,
@@ -611,35 +612,26 @@ export function createSenateUI(store, { onClose, showToast, onGuideQuest, onSele
           </div>`
         : "";
 
-    const techsHtml = RESEARCH_ORDER.map((id) => {
-      const t = RESEARCH_DEFS[id];
-      const done = Boolean(city.researched[id]);
-      const queued = city.researchQueue.some((q) => q.techId === id);
-      const unlocked = curLvl >= t.minAcademy;
-      const canDo = !done && !queued && unlocked && rp.free >= t.rpCost && canAfford(city.resources, t.cost) && city.researchQueue.length < 2;
-      return `
-        <div class="unit-card">
-          <div class="unit-card-top">
-            <div>
-              <div class="senate-row-name">${t.icon} ${t.name} <span class="senate-row-lvl">(${t.rpCost} RP)</span></div>
-              <div class="senate-row-effect">${t.description}</div>
-            </div>
-            <div>
-              ${
-                done
-                  ? `<span class="roster-chip">✅ Done</span>`
-                  : queued
-                  ? `<span class="roster-chip">⏳ Studying</span>`
-                  : !unlocked
-                  ? `<span class="badge-locked">Academy Lv.${t.minAcademy}</span>`
-                  : `<button class="btn-train" data-research="${id}" ${canDo ? "" : "disabled"}>Research</button>`
-              }
-            </div>
-          </div>
+    const techsHtml = `<div class="tech-tree">` + RESEARCH_BRANCHES.map((br) => {
+      const ids = RESEARCH_ORDER.filter((id) => RESEARCH_DEFS[id].branch === br.id);
+      return `<div class="tech-branch"><div class="tech-branch-title">${br.icon} ${br.name}</div>` + ids.map((id) => {
+        const t = RESEARCH_DEFS[id];
+        const done = Boolean(city.researched[id]);
+        const queued = city.researchQueue.some((q) => q.techId === id);
+        const unlocked = curLvl >= t.minAcademy;
+        const missing = (t.requires || []).filter((r) => !city.researched[r]);
+        const canDo = !done && !queued && unlocked && missing.length === 0 && rp.free >= t.rpCost && canAfford(city.resources, t.cost) && city.researchQueue.length < 2;
+        const reqText = (t.requires || []).length ? `<div class="tech-req">Needs: ${t.requires.map((r) => (city.researched[r] ? "✅ " : "🔒 ") + RESEARCH_DEFS[r].name).join(", ")}</div>` : "";
+        return `<div class="tech-node ${done ? "done" : unlocked && !missing.length ? "open" : "locked"}">
+          <div class="tech-node-name">${t.icon} ${t.name}</div>
+          <div class="tech-node-desc">${t.description}</div>
+          <div class="tech-node-meta">Academy Lv.${t.minAcademy} · ${t.rpCost} RP</div>
+          ${reqText}
+          ${done ? `<span class="roster-chip">✅ Done</span>` : queued ? `<span class="roster-chip">⏳ Studying</span>` : !unlocked ? `<span class="badge-locked">Academy Lv.${t.minAcademy}</span>` : missing.length ? `<span class="badge-locked">Needs ${RESEARCH_DEFS[missing[0]].name}</span>` : `<button class="btn-train" data-research="${id}" ${canDo ? "" : "disabled"}>Research</button>`}
           ${done ? "" : renderCostChips(city, t.cost, 999, t.durationSec)}
-        </div>
-      `;
-    }).join("");
+        </div>`;
+      }).join(`<div class="tech-link">│</div>`) + `</div>`;
+    }).join("") + `</div>`;
 
     card.innerHTML = `
       <div class="popup-header">

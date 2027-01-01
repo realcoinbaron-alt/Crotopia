@@ -64,10 +64,10 @@ export function resolveBattle(state, { attackerName, attackerCity, attackerUnits
     let navDef = 0;
     const windMult = attackerCity?.activeBuffs?.fair_wind > now ? 1.15 : 1;
     for (const [id, c] of Object.entries(curAtt)) {
-      if (c > 0 && UNIT_DEFS[id]?.category === "naval") navAtk += UNIT_DEFS[id].attack * c * windMult;
+      if (c > 0 && UNIT_DEFS[id]?.category === "naval") navAtk += UNIT_DEFS[id].attack * c * windMult * (attackerCity?.researched?.bireme_hulls ? 1.1 : 1);
     }
     for (const [id, c] of Object.entries(curDef)) {
-      if (c > 0 && UNIT_DEFS[id]?.category === "naval") navDef += (UNIT_DEFS[id].defense?.naval || 0) * c * (mods.shipDefenseMult || 1);
+      if (c > 0 && UNIT_DEFS[id]?.category === "naval") navDef += (UNIT_DEFS[id].defense?.naval || 0) * c * (mods.shipDefenseMult || 1) * (defender.researched?.bireme_hulls ? 1.1 : 1);
     }
 
     if (navDef > 0) {
@@ -130,7 +130,7 @@ export function resolveBattle(state, { attackerName, attackerCity, attackerUnits
     }
     const wallLvl = defender.wallLevel ?? defender.buildings?.wall?.level ?? 0;
     const towerLvl = defender.buildings?.tower?.level ?? 0;
-    const defMult = 1 + wallLvl * 0.04 + towerLvl * 0.1;
+    const defMult = (1 + wallLvl * 0.04 + towerLvl * 0.1) * (defender.researched?.hoplite_drill ? 1.08 : 1);
     const totalDef = (baseDef + wallLvl * 10) * defMult * (mods.defenseMult || 1);
 
     if (totalAtk > totalDef) {
@@ -145,7 +145,7 @@ export function resolveBattle(state, { attackerName, attackerCity, attackerUnits
 
       // Catapult wall damage
       if ((curAtt.catapult || 0) > 0 && wallLvl > 0) {
-        wallDamaged = Math.min(wallLvl, Math.max(1, Math.floor(curAtt.catapult / 2)));
+        wallDamaged = Math.min(wallLvl, Math.max(1, Math.floor((curAtt.catapult / 2) * (attackerCity?.researched?.siegecraft ? 2 : 1))));
         if (typeof defender.wallLevel === "number") defender.wallLevel -= wallDamaged;
         else if (defender.buildings?.wall) defender.buildings.wall.level -= wallDamaged;
       }

@@ -1,5 +1,7 @@
 import * as THREE from "three";
 import { createUnitModel } from "./units.js";
+import { buildBuildingAtLevel } from "./building-levels.js";
+import { getBuildingEra } from "../game/data/buildings.js";
 import { BUILDING_LOCATIONS, getIslandHeight } from "./island.js";
 import { getActiveCity } from "../game/state.js";
 import { roofAnchor } from "./roof-icons.js";
@@ -675,7 +677,7 @@ function createScaffolding() {
 /**
  * Manages all 3D building meshes, raycast hit targets, selection ring, and level sync.
  */
-export function createBuildingsManager(scene) {
+export function createBuildingsManager(scene, { onEraChange } = {}) {
   const root = new THREE.Group();
   root.name = "buildings";
   scene.add(root);
@@ -700,6 +702,48 @@ export function createBuildingsManager(scene) {
   const selectionRing = new THREE.Mesh(ringGeo, ringMat);
   selectionRing.visible = false;
   scene.add(selectionRing);
+
+  // Upgrade dust puffs & era-change fanfare FX
+  const fxGroup = new THREE.Group();
+  scene.add(fxGroup);
+  const activeFx = [];
+  const dustGeo = new THREE.SphereGeometry(0.45, 7, 6);
+  const sparkGeo = new THREE.OctahedronGeometry(0.22, 0);
+  const beamGeo = new THREE.CylinderGeometry(1.3, 2.2, 8.5, 16, 1, true);
+  const fanRingGeo = new THREE.RingGeometry(1.4, 2.1, 24);
+  fanRingGeo.rotateX(-Math.PI / 2);
+
+  function spawnUpgradeFx(pos, isEraChange) {
+    const born = performance.now();
+    for (let i = 0; i < 8; i++) {
+      const ang = (i / 8) * Math.PI * 2 + Math.random() * 0.3;
+      const mat = new THREE.MeshBasicMaterial({ color: isEraChange ? 0xffe494 : 0xe8dcc4, transparent: true, opacity: 0.85 });
+      const p = new THREE.Mesh(dustGeo, mat);
+      p.position.set(pos.x + Math.cos(ang) * 1.4, pos.y + 0.5, pos.z + Math.sin(ang) * 1.4);
+      fxGroup.add(p);
+      activeFx.push({ kind: "dust", mesh: p, born, dur: 900, vx: Math.cos(ang) * 2.1, vy: 1.4 + Math.random() * 0.9, vz: Math.sin(ang) * 2.1 });
+    }
+    if (isEraChange) {
+      const ringMatF = new THREE.MeshBasicMaterial({ color: 0xffd54f, transparent: true, opacity: 0.95, side: THREE.DoubleSide });
+      const rMesh = new THREE.Mesh(fanRingGeo, ringMatF);
+      rMesh.position.set(pos.x, pos.y + 0.25, pos.z);
+      fxGroup.add(rMesh);
+      activeFx.push({ kind: "ring", mesh: rMesh, born, dur: 1650 });
+      const beamMat = new THREE.MeshBasicMaterial({ color: 0xffe27a, transparent: true, opacity: 0.48, side: THREE.DoubleSide, depthWrite: false });
+      const beam = new THREE.Mesh(beamGeo, beamMat);
+      beam.position.set(pos.x, pos.y + 4.2, pos.z);
+      fxGroup.add(beam);
+      activeFx.push({ kind: "beam", mesh: beam, born, dur: 1650 });
+      for (let i = 0; i < 10; i++) {
+        const ang = (i / 10) * Math.PI * 2;
+        const sm = new THREE.MeshBasicMaterial({ color: 0xfff08a, transparent: true, opacity: 1 });
+        const sp = new THREE.Mesh(sparkGeo, sm);
+        sp.position.set(pos.x + Math.cos(ang) * 1.6, pos.y + 1.0, pos.z + Math.sin(ang) * 1.6);
+        fxGroup.add(sp);
+        activeFx.push({ kind: "spark", mesh: sp, born, dur: 1500, vx: Math.cos(ang) * 1.4, vy: 3.2 + Math.random() * 1.5, vz: Math.sin(ang) * 1.4 });
+      }
+    }
+  }
 
   function rebuildSlot(id, level, isUpgrading) {
     let slot = slots[id];
@@ -728,14 +772,23 @@ export function createBuildingsManager(scene) {
     }
 
     if (slot.level !== level) {
+      const prevLevel = slot.level;
       if (slot.meshGroup) slot.container.remove(slot.meshGroup);
-      const built = BUILDERS[id](level);
+      const built = level <= 0 ? BUILDERS[id](0) : buildBuildingAtLevel(id, level);
       built.traverse((obj) => {
         if (obj.isMesh) obj.userData.buildingId = id;
       });
       slot.container.add(built);
       slot.meshGroup = built;
       slot.level = level;
+      if (prevLevel >= 0 && level > prevLevel) {
+        const prevEra = getBuildingEra(prevLevel).era;
+        const nextEra = getBuildingEra(level);
+        const isEraChange = nextEra.era > prevEra;
+        spawnUpgradeFx(slot.container.position, isEraChange);
+        slot.popAt = performance.now();
+        if (isEraChange) onEraChange?.({ id, level, era: nextEra });
+      }
     }
 
     if (slot.isUpgrading !== isUpgrading) {
@@ -827,6 +880,38 @@ export function createBuildingsManager(scene) {
       ship.position.y = 0.06 + Math.sin(elapsedSec * 1.18 + ph) * 0.14;
       ship.rotation.z = Math.sin(elapsedSec * 0.95 + ph) * 0.07;
       ship.rotation.x = Math.cos(elapsedSec * 1.05 + ph) * 0.05;
+    }
+    const nowMs = performance.now();
+    for (const slot of Object.values(slots)) {
+      if (slot.popAt && slot.meshGroup) {
+        const p = (nowMs - slot.popAt) / 420;
+        if (p >= 1) { slot.meshGroup.scale.setScalar(1); slot.popAt = 0; }
+        else { const sc = 0.88 + Math.sin(p * Math.PI) * 0.16 + p * 0.12; slot.meshGroup.scale.setScalar(Math.min(1.06, sc)); }
+      }
+    }
+    for (let i = activeFx.length - 1; i >= 0; i--) {
+      const fx = activeFx[i];
+      const t = (nowMs - fx.born) / fx.dur;
+      if (t >= 1) { fxGroup.remove(fx.mesh); fx.mesh.material.dispose(); activeFx.splice(i, 1); continue; }
+      if (fx.kind === "dust") {
+        fx.mesh.position.x += fx.vx * 0.016;
+        fx.mesh.position.y += fx.vy * 0.016;
+        fx.mesh.position.z += fx.vz * 0.016;
+        fx.mesh.scale.setScalar(1 + t * 1.4);
+        fx.mesh.material.opacity = 0.85 * (1 - t);
+      } else if (fx.kind === "ring") {
+        fx.mesh.scale.setScalar(1 + t * 2.8);
+        fx.mesh.material.opacity = 0.95 * (1 - t);
+      } else if (fx.kind === "beam") {
+        fx.mesh.scale.set(1 + t * 0.5, 1, 1 + t * 0.5);
+        fx.mesh.material.opacity = 0.48 * (1 - t);
+      } else if (fx.kind === "spark") {
+        fx.mesh.position.x += fx.vx * 0.016;
+        fx.mesh.position.y += fx.vy * 0.016;
+        fx.mesh.position.z += fx.vz * 0.016;
+        fx.mesh.rotation.y += 0.15;
+        fx.mesh.material.opacity = 1 - t;
+      }
     }
     if (selectionRing.visible) {
       const s = 1 + Math.sin(elapsedSec * 4.0) * 0.045;

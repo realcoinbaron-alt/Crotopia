@@ -17,6 +17,7 @@ import { createAudioEngine } from "./audio/sound.js";
 import { maybeShowTutorial } from "./ui/tutorial.js";
 
 function boot() {
+  const debugLevels = new URLSearchParams(window.location.search).get("debug") === "levels";
   const canvas = document.getElementById("game-canvas");
 
   // 1. Pure game state store (persisted to localStorage)
@@ -55,7 +56,13 @@ function boot() {
 
   // 4. World renderers
   const island = createIslandScene(scene);
-  const buildings = createBuildingsManager(scene);
+  const buildings = createBuildingsManager(scene, {
+    onEraChange: ({ id, level, era }) => {
+      const name = BUILDING_DEFS[id]?.name || id;
+      hud?.showToast?.("✨ " + name + " reached " + era.name + " (Lv." + level + ")!");
+      audio?.playClick?.();
+    },
+  });
   const npcs = createNPCsManager(scene);
   const homeVillages = createHomeVillagesManager(scene, buildings.getRoofIcons());
   const roofProviders = [buildings.getRoofIcons];
@@ -433,6 +440,12 @@ function boot() {
     openSocial: () => senateUI.openSocial("alliance"),
     openMarket: () => senateUI.openMarket("trade"),
     closePopup: () => senateUI.close(),
+    setBuildingLevel: (id, lvl) => {
+      const st = store.getState();
+      const city = st.cities[st.activeCityId];
+      city.buildings[id] = { level: Math.max(0, Math.min(40, lvl)) };
+      buildings.sync(st);
+    },
   };
 
   // Audio mute/unmute button (top-right, touch-friendly)
@@ -450,6 +463,43 @@ function boot() {
     audioBtn.textContent = isMuted ? "🔇" : "🔊";
   });
   document.getElementById("game-root").appendChild(audioBtn);
+
+  // Dev shortcut: ?debug=levels (local only, off by default, never sent to server)
+  if (debugLevels) {
+    const bar = document.createElement("div");
+    bar.id = "debug-levels-bar";
+    bar.style.cssText = "position:fixed;top:64px;left:50%;transform:translateX(-50%);z-index:40;display:flex;flex-wrap:wrap;gap:4px;align-items:center;justify-content:center;padding:6px 8px;background:rgba(12,26,44,0.94);border:1.5px solid #e8b942;border-radius:12px;max-width:calc(100vw - 16px);color:#f7eed9;font:600 12px system-ui,sans-serif;";
+    const sel = document.createElement("select");
+    sel.style.cssText = "background:#163150;color:#fff;border:1px solid #e8b942;border-radius:8px;padding:4px 6px;font:600 12px system-ui,sans-serif;";
+    for (const bid of Object.keys(BUILDING_DEFS)) {
+      const opt = document.createElement("option");
+      opt.value = bid; opt.textContent = BUILDING_DEFS[bid].name;
+      sel.appendChild(opt);
+    }
+    sel.value = "barracks";
+    bar.appendChild(sel);
+    const applyLvl = (lvl) => {
+      const bid = sel.value;
+      const st = store.getState();
+      const city = st.cities[st.activeCityId];
+      city.buildings[bid] = { level: Math.max(1, Math.min(40, lvl)) };
+      buildings.sync(st);
+      const pos = buildings.getBuildingPosition(bid);
+      if (pos) cameraCtrl.glideTo(pos, 26);
+    };
+    for (const lv of [1, 5, 10, 15, 20, 25, 30, 35, 40]) {
+      const b = document.createElement("button");
+      b.textContent = "Lv." + lv;
+      b.style.cssText = "background:#224870;color:#fff;border:1px solid rgba(232,185,66,0.5);border-radius:6px;padding:4px 6px;font:700 11px system-ui,sans-serif;";
+      b.addEventListener("click", () => applyLvl(lv));
+      bar.appendChild(b);
+    }
+    sel.addEventListener("change", () => {
+      const pos = buildings.getBuildingPosition(sel.value);
+      if (pos) cameraCtrl.glideTo(pos, 26);
+    });
+    document.getElementById("game-root").appendChild(bar);
+  }
 
   // First-time tutorial (skipped automatically on returning visits or ?notut=1)
   if (debugWonders) {

@@ -32,7 +32,7 @@ import { REPUTATION_FROM_KILLS } from "./data/reputation.js";
 
 export const STORAGE_KEY = "crotopia_state";
 export const LEGACY_STORAGE_KEY = "grepolis_polis_state_v1";
-export const STATE_VERSION = 15;
+export const STATE_VERSION = 16;
 export const MAX_BUILD_QUEUE = 2;
 export const MAX_RECRUIT_QUEUE = 4;
 
@@ -248,6 +248,10 @@ export function migrate(raw, now = Date.now()) {
     }
   }
   for (const city of Object.values(data.cities)) {
+    for (const [bId, bDef] of Object.entries(BUILDING_DEFS)) {
+      if (!city.buildings[bId]) city.buildings[bId] = { level: bDef.startLevel };
+      city.buildings[bId].level = Math.max(0, Math.min(bDef.maxLevel, Math.floor(Number(city.buildings[bId].level) || 0)));
+    }
     if (!city.islandId) {
       city.islandId = "isl_delos";
       city.x = -1.5;

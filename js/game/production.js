@@ -39,7 +39,7 @@ export function getStorageCap(stateOrCity) {
   const farmLvl = city.buildings.farm?.level ?? 1;
   const warehouseLvl = city.buildings.warehouse?.level ?? 0;
   const ceramicsBonus = city.researched?.ceramics ? 1500 : 0;
-  return 1000 + senateLvl * 400 + farmLvl * 150 + warehouseLvl * 900 + ceramicsBonus;
+  return 1000 + senateLvl * 450 + farmLvl * 180 + warehouseLvl * 1200 + ceramicsBonus;
 }
 
 export function getTotalArmyCount(stateOrCity, category = "land") {
@@ -58,7 +58,7 @@ export function getPopulationStats(stateOrCity) {
   const city = resolveCity(stateOrCity);
   const farmLvl = city.buildings.farm?.level ?? 1;
   const plowBonus = city.researched?.plow ? 80 : 0;
-  const max = 60 + farmLvl * 45 + plowBonus;
+  const max = 60 + farmLvl * 55 + plowBonus;
   let used = 8; // Base townsfolk
 
   for (const id of BUILDING_ORDER) {
@@ -92,7 +92,7 @@ export function getProductionRates(stateOrCity, now = Date.now()) {
   const senateLvl = city.buildings.senate?.level ?? 1;
 
   const happyMult = city.activeBuffs?.happiness > now ? 1.5 : 1;
-  const templeMult = (1 + templeLvl * 0.06) * happyMult;
+  const templeMult = (1 + templeLvl * 0.05) * happyMult;
 
   const baseWood = 6 + senateLvl * 2;
   const baseStone = 5 + senateLvl * 2;
@@ -119,7 +119,7 @@ export function getProductionRates(stateOrCity, now = Date.now()) {
       stone: stonePerMin / 60,
       silver: silverPerMin / 60,
     },
-    templeBonusPct: templeLvl * 6,
+    templeBonusPct: templeLvl * 5,
   };
 }
 
@@ -132,14 +132,14 @@ export function getUpgradeCost(stateOrCity, buildingId, targetLevel) {
   const senateLvl = city.buildings.senate?.level ?? 1;
   const craneMult = city.researched?.crane ? 0.85 : 1;
   const archMult = city.researched?.architecture ? 0.9 : 1;
-  const speedMult = Math.max(0.45, (1 - (senateLvl - 1) * 0.03) * craneMult);
+  const speedMult = Math.max(0.35, (1 - (senateLvl - 1) * 0.015) * craneMult);
 
   return {
     wood: Math.round(def.baseCost.wood * mult * archMult),
     stone: Math.round(def.baseCost.stone * mult * archMult),
     silver: Math.round(def.baseCost.silver * mult * archMult),
     pop: def.basePop > 0 ? Math.round(def.basePop * 1.15) : 0,
-    durationSec: Math.max(5, Math.round(def.baseTimeSec * Math.pow(1.38, exp) * speedMult)),
+    durationSec: Math.max(5, Math.round(def.baseTimeSec * Math.pow(def.timeGrowth || 1.11, exp) * speedMult)),
   };
 }
 
@@ -150,7 +150,7 @@ export function getShipTimeSec(stateOrCity, unitId, now = Date.now()) {
   const harborLvl = city.buildings.harbor?.level ?? 1;
   const swMult = city.researched?.shipwright ? 0.85 : 1;
   const oceanMult = city.activeBuffs?.call_ocean > now ? 0.6 : 1;
-  const speedMult = Math.max(0.32, (1 - Math.max(0, harborLvl - 1) * 0.03) * swMult * oceanMult);
+  const speedMult = Math.max(0.32, (1 - Math.max(0, harborLvl - 1) * 0.015) * swMult * oceanMult);
   return Math.max(4, Math.round(def.trainTimeSec * speedMult));
 }
 
@@ -160,7 +160,7 @@ export function getRecruitTimeSec(stateOrCity, unitId, now = Date.now()) {
   if (!def) return 10;
   const barracksLvl = city.buildings.barracks?.level ?? 1;
   const growthMult = city.activeBuffs?.pop_growth > now ? 0.6 : 1;
-  const speedMult = Math.max(0.35, (1 - Math.max(0, barracksLvl - 1) * 0.03) * growthMult);
+  const speedMult = Math.max(0.32, (1 - Math.max(0, barracksLvl - 1) * 0.015) * growthMult);
   return Math.max(2, Math.round(def.trainTimeSec * speedMult));
 }
 

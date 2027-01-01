@@ -28,6 +28,7 @@ import { getAllQuests } from "../game/quests.js";
 import { computeTravelSec } from "../game/combat.js";
 import { computeRankings } from "../game/rankings.js";
 import { WONDER_CONFIG, WONDER_DEFS, getWonderStageCost } from "../game/data/wonders.js";
+import { getBuildingEra } from "../game/data/buildings.js";
 import { getUnitThumbnail } from "../render/units.js";
 import { getWonderStandings, canDonateToWonder, getWonderUnlockProgress } from "../game/wonders.js";
 
@@ -383,7 +384,7 @@ export function createSenateUI(store, { onClose, showToast, onGuideQuest, onSele
           <span class="popup-icon">${def.icon}</span>
           <div>
             <h2 class="popup-title">${def.name}</h2>
-            <div class="popup-subtitle">Level ${curLvl}${effLvl > curLvl ? ` (upgrading → ${effLvl})` : ""}</div>
+            <div class="popup-subtitle">Level ${curLvl} / ${def.maxLevel} · ${getBuildingEra(curLvl).name}${effLvl > curLvl ? ` (upgrading → ${effLvl})` : ""}</div>
           </div>
         </div>
         <button class="btn-close" data-close="true" aria-label="Close">✕</button>

@@ -45,7 +45,8 @@ export function getStorageCap(stateOrCity) {
   const warehouseLvl = city.buildings.warehouse?.level ?? 0;
   const ceramicsBonus = city.researched?.ceramics ? 1500 : 0;
   const treasuryBonus = landmarkLevel(city, "treasury") * LANDMARK_DEFS.treasury.effects.storagePerLevel;
-  return 1000 + senateLvl * 450 + farmLvl * 180 + warehouseLvl * 1200 + ceramicsBonus + treasuryBonus;
+  const warehouseCap = warehouseLvl > 0 ? Math.round(1200 * Math.pow(warehouseLvl, 1.52)) : 0;
+  return 1000 + senateLvl * 450 + farmLvl * 180 + warehouseCap + ceramicsBonus + treasuryBonus;
 }
 
 export function getTotalArmyCount(stateOrCity, category = "land") {
@@ -151,8 +152,9 @@ export function getUpgradeCost(stateOrCity, buildingId, targetLevel) {
   const city = resolveCity(stateOrCity);
   const def = BUILDING_DEFS[buildingId];
   if (!def) return null;
-  const exp = Math.max(0, targetLevel - 1);
-  const mult = Math.pow(def.costGrowth, exp);
+  const lvl = Math.max(1, targetLevel);
+  const mult = def.costExp ? Math.pow(lvl, def.costExp) : Math.pow(def.costGrowth || 1.15, lvl - 1);
+  const timeMult = def.timeExp ? Math.pow(lvl, def.timeExp) : Math.pow(def.timeGrowth || 1.11, lvl - 1);
   const senateLvl = city.buildings.senate?.level ?? 1;
   const craneMult = city.researched?.crane ? 0.85 : 1;
   const archMult = city.researched?.architecture ? 0.9 : 1;
@@ -163,7 +165,7 @@ export function getUpgradeCost(stateOrCity, buildingId, targetLevel) {
     stone: Math.round(def.baseCost.stone * mult * archMult * (city.researched?.masonry ? 0.92 : 1)),
     silver: Math.round(def.baseCost.silver * mult * archMult),
     pop: def.basePop > 0 ? Math.round(def.basePop * 1.15) : 0,
-    durationSec: Math.max(5, Math.round(def.baseTimeSec * Math.pow(def.timeGrowth || 1.11, exp) * speedMult)),
+    durationSec: Math.max(5, Math.round(def.baseTimeSec * timeMult * speedMult)),
   };
 }
 

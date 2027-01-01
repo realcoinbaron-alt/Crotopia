@@ -23,7 +23,7 @@ test("all 13 buildings support 40 levels with smooth curves and 5 eras", () => {
       assert.ok(Number.isFinite(c.wood) && c.wood > 0);
       assert.ok(c.wood >= prevWood, id + " wood cost monotonic at " + lvl);
       assert.ok(c.wood <= maxStorage * 1.15, id + " Lv." + lvl + " wood (" + c.wood + ") fits Lv.40 storage (" + maxStorage + ")");
-      assert.ok(c.durationSec >= 5 && c.durationSec <= 1800, id + " Lv." + lvl + " time reasonable: " + c.durationSec);
+      assert.ok(c.durationSec >= 5 && c.durationSec <= 86400, id + " Lv." + lvl + " time reasonable: " + c.durationSec);
       prevWood = c.wood;
     }
   }

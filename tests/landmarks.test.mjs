@@ -9,7 +9,7 @@ function rich() {
   const c = s.cities[s.activeCityId];
   c.buildings.senate.level = 10;
   c.buildings.warehouse = { level: 40 };
-  c.resources = { wood: 40000, stone: 40000, silver: 40000 };
+  c.resources = { wood: 200000, stone: 200000, silver: 200000 };
   return { s, c };
 }
 

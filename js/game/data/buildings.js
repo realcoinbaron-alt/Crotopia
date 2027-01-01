@@ -49,11 +49,11 @@ export const BUILDING_DEFS = {
     requires: {},
     description:
       "The political heart of Crotopia. Expanding the Senate speeds up construction and unlocks advanced buildings.",
-    baseCost: { wood: 90, stone: 90, silver: 70 },
-    costGrowth: 1.15,
-    timeGrowth: 1.11,
+    baseCost: { wood: 30, stone: 30, silver: 24 },
+    costExp: 2.4,
+    timeExp: 2.15,
     basePop: 3,
-    baseTimeSec: 12,
+    baseTimeSec: 26,
     effectSummary: (lvl) =>
       `-${Math.min(60, Math.round(Math.max(0, lvl - 1) * 1.5))}% build time · +${lvl * 450} base storage`,
   },
@@ -66,11 +66,11 @@ export const BUILDING_DEFS = {
     requires: {},
     description:
       "Woodcutters fell Mediterranean pines and cypresses to supply timber for buildings, troops, and ships.",
-    baseCost: { wood: 55, stone: 45, silver: 30 },
-    costGrowth: 1.075,
-    timeGrowth: 1.1,
+    baseCost: { wood: 26, stone: 22, silver: 14 },
+    costExp: 2.43,
+    timeExp: 2.15,
     basePop: 2,
-    baseTimeSec: 8,
+    baseTimeSec: 22,
     effectSummary: (lvl) => `+${Math.round(18 * Math.pow(lvl, 1.65))} wood/min`,
   },
   quarry: {
@@ -82,11 +82,11 @@ export const BUILDING_DEFS = {
     requires: {},
     description:
       "Stonecutters carve limestone and marble from the mountainside, unearthing silver veins.",
-    baseCost: { wood: 65, stone: 40, silver: 35 },
-    costGrowth: 1.075,
-    timeGrowth: 1.1,
+    baseCost: { wood: 26, stone: 19, silver: 15 },
+    costExp: 2.43,
+    timeExp: 2.15,
     basePop: 2,
-    baseTimeSec: 9,
+    baseTimeSec: 22,
     effectSummary: (lvl) =>
       `+${Math.round(16 * Math.pow(lvl, 1.65))} stone/min · +${Math.round(3 * Math.pow(lvl, 1.35))} silver/min`,
   },
@@ -99,11 +99,11 @@ export const BUILDING_DEFS = {
     requires: {},
     description:
       "Merchant vessels dock in your cove, generating silver through Aegean maritime trade and building your fleet.",
-    baseCost: { wood: 85, stone: 70, silver: 55 },
-    costGrowth: 1.07,
-    timeGrowth: 1.11,
+    baseCost: { wood: 18, stone: 15, silver: 11 },
+    costExp: 2.38,
+    timeExp: 2.15,
     basePop: 3,
-    baseTimeSec: 11,
+    baseTimeSec: 24,
     effectSummary: (lvl) =>
       `+${Math.round(15 * Math.pow(lvl, 1.55))} silver/min · -${Math.min(60, Math.round(Math.max(0, lvl - 1) * 1.5))}% ship time`,
   },
@@ -116,11 +116,11 @@ export const BUILDING_DEFS = {
     requires: {},
     description:
       "Golden wheat fields and olive groves sustain your growing citizenry, army, and fleet.",
-    baseCost: { wood: 50, stone: 55, silver: 30 },
-    costGrowth: 1.14,
-    timeGrowth: 1.1,
+    baseCost: { wood: 22, stone: 24, silver: 14 },
+    costExp: 2.38,
+    timeExp: 2.12,
     basePop: 0,
-    baseTimeSec: 8,
+    baseTimeSec: 20,
     effectSummary: (lvl) => `${60 + lvl * 55} max population`,
   },
   warehouse: {
@@ -132,13 +132,13 @@ export const BUILDING_DEFS = {
     requires: { senate: 1 },
     description:
       "Amphora vaults expand your city storage capacity and shield a portion of goods from raiders.",
-    baseCost: { wood: 60, stone: 70, silver: 35 },
-    costGrowth: 1.14,
-    timeGrowth: 1.1,
+    baseCost: { wood: 24, stone: 28, silver: 14 },
+    costExp: 2.35,
+    timeExp: 2.1,
     basePop: 0,
-    baseTimeSec: 9,
+    baseTimeSec: 20,
     effectSummary: (lvl) =>
-      lvl === 0 ? "Unbuilt — +1,200 storage/lvl" : `+${(lvl * 1200).toLocaleString()} storage · ${lvl * 150} raid-safe`,
+      lvl === 0 ? "Unbuilt — expands resource storage" : `+${Math.round(1200 * Math.pow(lvl, 1.52)).toLocaleString()} storage · ${lvl * 150} raid-safe`,
   },
   barracks: {
     id: "barracks",
@@ -149,11 +149,11 @@ export const BUILDING_DEFS = {
     requires: {},
     description:
       "Recruits and trains land forces — from Swordsmen and Hoplites to Horsemen, Chariots, and Catapults.",
-    baseCost: { wood: 75, stone: 85, silver: 65 },
-    costGrowth: 1.15,
-    timeGrowth: 1.11,
+    baseCost: { wood: 28, stone: 32, silver: 24 },
+    costExp: 2.4,
+    timeExp: 2.15,
     basePop: 3,
-    baseTimeSec: 10,
+    baseTimeSec: 24,
     effectSummary: (lvl) =>
       lvl === 0
         ? "Unbuilt — construct to train land troops"
@@ -168,11 +168,11 @@ export const BUILDING_DEFS = {
     requires: {},
     description:
       "Dedicated to the Olympian gods. Divine favor blesses resource production and grants mighty spells.",
-    baseCost: { wood: 80, stone: 100, silver: 90 },
-    costGrowth: 1.15,
-    timeGrowth: 1.11,
+    baseCost: { wood: 30, stone: 36, silver: 32 },
+    costExp: 2.4,
+    timeExp: 2.15,
     basePop: 3,
-    baseTimeSec: 13,
+    baseTimeSec: 26,
     effectSummary: (lvl) => `+${lvl * 4}% resource output`,
   },
   academy: {
@@ -184,11 +184,11 @@ export const BUILDING_DEFS = {
     requires: { senate: 2, farm: 2 },
     description:
       "Greek scholars study military tactics, shipbuilding, and civic sciences, unlocking technologies.",
-    baseCost: { wood: 130, stone: 120, silver: 110 },
-    costGrowth: 1.15,
-    timeGrowth: 1.11,
+    baseCost: { wood: 44, stone: 40, silver: 36 },
+    costExp: 2.36,
+    timeExp: 2.15,
     basePop: 3,
-    baseTimeSec: 14,
+    baseTimeSec: 28,
     effectSummary: (lvl) =>
       lvl === 0 ? "Unbuilt — unlocks Research Tree" : `${lvl * 4} research points`,
   },
@@ -201,11 +201,11 @@ export const BUILDING_DEFS = {
     requires: { senate: 2, warehouse: 1 },
     description:
       "Bustling agora where merchants exchange wood, stone, and silver with neighboring cities.",
-    baseCost: { wood: 110, stone: 95, silver: 100 },
-    costGrowth: 1.14,
-    timeGrowth: 1.1,
+    baseCost: { wood: 36, stone: 32, silver: 34 },
+    costExp: 2.36,
+    timeExp: 2.12,
     basePop: 2,
-    baseTimeSec: 12,
+    baseTimeSec: 24,
     effectSummary: (lvl) =>
       lvl === 0 ? "Unbuilt — enables inter-city trade" : `${(lvl * 500).toLocaleString()} trade capacity`,
   },
@@ -218,11 +218,11 @@ export const BUILDING_DEFS = {
     requires: { senate: 2, quarry: 2 },
     description:
       "Fortified limestone ramparts that dramatically boost your defending garrison against enemy attacks.",
-    baseCost: { wood: 70, stone: 140, silver: 55 },
-    costGrowth: 1.15,
-    timeGrowth: 1.11,
+    baseCost: { wood: 24, stone: 46, silver: 18 },
+    costExp: 2.4,
+    timeExp: 2.15,
     basePop: 2,
-    baseTimeSec: 13,
+    baseTimeSec: 26,
     effectSummary: (lvl) =>
       lvl === 0 ? "Unbuilt — +3% city defense/lvl" : `+${lvl * 3}% defense · +${lvl * 10} base def`,
   },
@@ -235,11 +235,11 @@ export const BUILDING_DEFS = {
     requires: { senate: 2, quarry: 1 },
     description:
       "Hidden mountainside vault to conceal silver coins from plunderers and fund espionage.",
-    baseCost: { wood: 90, stone: 110, silver: 80 },
-    costGrowth: 1.14,
-    timeGrowth: 1.1,
+    baseCost: { wood: 30, stone: 36, silver: 26 },
+    costExp: 2.35,
+    timeExp: 2.12,
     basePop: 1,
-    baseTimeSec: 11,
+    baseTimeSec: 22,
     effectSummary: (lvl) =>
       lvl === 0
         ? "Unbuilt — hides silver from raids"
@@ -256,11 +256,11 @@ export const BUILDING_DEFS = {
     requires: { senate: 4, wall: 2 },
     description:
       "Commanding coastal watchtower that fortifies your entire garrison against sea and land assaults.",
-    baseCost: { wood: 180, stone: 220, silver: 150 },
-    costGrowth: 1.15,
-    timeGrowth: 1.11,
+    baseCost: { wood: 52, stone: 62, silver: 44 },
+    costExp: 2.35,
+    timeExp: 2.15,
     basePop: 4,
-    baseTimeSec: 18,
+    baseTimeSec: 32,
     effectSummary: (lvl) =>
       lvl === 0 ? "Unbuilt — +4% garrison defense/lvl" : `+${lvl * 4}% defensive strength`,
   },

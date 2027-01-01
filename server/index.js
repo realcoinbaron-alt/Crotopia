@@ -17,7 +17,8 @@ import { applyAction, awardBattleReputation, createInitialState, getActiveCity, 
 import { computeTravelSec, getLandUnitCount, getTransportCapacity, resolveBattle } from "../js/game/combat.js";
 import { UNIT_DEFS } from "../js/game/data/units.js";
 import { getStorageCap } from "../js/game/production.js";
-import { ISLAND_DEFS, createInitialWorld, findNearestEmptySpot } from "../js/game/world.js";
+import { ISLAND_DEFS, createInitialWorld, findNearestEmptySpot, migrateIslandLayout } from "../js/game/world.js";
+import { DEFAULT_WORLD_SEED, syncIslandTraits } from "../js/game/data/islands.js";
 import { VILLAGE_MAX_LEVEL } from "../js/game/data/villages.js";
 
 const PORT = Number(process.env.PORT || 8080);
@@ -67,9 +68,54 @@ function saveDb() {
 }
 
 
+let sharedWorldCache = null;
+function getSharedWorld() {
+  db.worldSeed = Number.isFinite(db.worldSeed) ? db.worldSeed >>> 0 : DEFAULT_WORLD_SEED;
+  if (!sharedWorldCache || sharedWorldCache.seed !== db.worldSeed) sharedWorldCache = createInitialWorld(Date.now(), db.worldSeed);
+  return sharedWorldCache;
+}
+
+function enforceSharedIslandTraits(st) {
+  if (!st?.world) return;
+  const shared = getSharedWorld();
+  if (st.world.layoutVersion !== 22 || st.world.seed !== shared.seed) {
+    migrateIslandLayout(st, Date.now(), shared.seed);
+  }
+  // Derive traits from the server's world rather than cached per-city values.
+  if (!st.world.islands || !Array.isArray(st.world.islands) ||
+      shared.islands.some((isl, i) => {
+        const cur = st.world.islands[i];
+        return !cur || cur.id !== isl.id || JSON.stringify(cur.trait) !== JSON.stringify(isl.trait) || !cur.terrain;
+      })) {
+    st.world.islands = shared.islands.map((isl) => ({ ...isl }));
+  }
+  for (const c of [...Object.values(st.cities || {}), ...Object.values(st.world.aiCities || {})]) {
+    const isl = shared.islands.find((i) => i.id === c.islandId);
+    if (isl) {
+      if (!c.islandTrait || c.islandTrait.islandId !== isl.id || JSON.stringify(c.islandTrait.modifiers) !== JSON.stringify(isl.trait.modifiers) || c.islandTrait.archetype !== isl.trait.archetype) {
+        c.islandTrait = { ...isl.trait, modifiers: { ...isl.trait.modifiers } };
+      }
+    }
+  }
+  syncIslandTraits(st);
+}
+
 function ensureSharedVillages(now = Date.now()) {
-  const fresh = createInitialWorld(now);
-  if (db.worldVersion !== 20 || !Array.isArray(db.villages) || db.villages.length < fresh.villages.length) {
+  const fresh = createInitialWorld(now, Number.isFinite(db.worldSeed) ? db.worldSeed : DEFAULT_WORLD_SEED);
+  if (db.worldVersion === 20 && Array.isArray(db.villages) && Array.isArray(db.colonySpots)) {
+    db.villages = fresh.villages.map((v) => {
+      const old = db.villages.find((o) => o.id === v.id);
+      return old ? { ...v, ...old, x: v.x, z: v.z, islandId: v.islandId } : v;
+    });
+    for (const v of db.villages) if (!v.owner) v.owner = null;
+    db.colonySpots = fresh.colonySpots.map((sp) => {
+      const old = db.colonySpots.find((o) => o.id === sp.id);
+      return old ? { ...sp, claimedBy: old.claimedBy ?? null } : { ...sp, claimedBy: sp.claimedBy === "self" ? null : sp.claimedBy };
+    });
+    db.worldVersion = 22;
+    db.worldSeed = fresh.seed;
+  }
+  if (db.worldVersion !== 22 || !Array.isArray(db.villages) || db.villages.length < fresh.villages.length) {
     const prevById = new Map((db.villages || []).map((v) => [v.id, v]));
     db.villages = fresh.villages.map((v) => {
       const old = prevById.get(v.id);
@@ -87,7 +133,7 @@ function ensureSharedVillages(now = Date.now()) {
       ...sp,
       claimedBy: sp.claimedBy === "self" ? null : sp.claimedBy,
     }));
-    db.worldVersion = 20;
+    db.worldVersion = 22;
   }
   if (!Array.isArray(db.colonySpots) || db.colonySpots.length === 0) {
     db.colonySpots = fresh.colonySpots.map((sp) => ({
@@ -125,6 +171,7 @@ function projectSharedVillagesToPlayer(pName, st) {
   ensureSharedVillages();
   const cds = st.villageCooldowns || {};
   const unlocked = st.unlockedVillages || {};
+  enforceSharedIslandTraits(st);
   st.world.villages = db.villages.map((v) => ({
     ...v,
     owner: unlocked[v.id] || v.owner === "player:" + pName ? "self" : v.owner,
@@ -344,6 +391,7 @@ function getOrCreatePlayer(rawName, now = Date.now()) {
     }
     st.cities[cid] = primary;
     st.activeCityId = cid;
+    enforceSharedIslandTraits(st);
     db.players[name] = st;
     ensureSharedWonders(now);
     saveDb();
@@ -550,6 +598,7 @@ function tickPvpMovements(now) {
 }
 
 function handlePlayerAction(pName, action, now) {
+  if (db.players[pName]) enforceSharedIslandTraits(db.players[pName]);
   const st = db.players[pName];
   if (!st || !action || !action.type) return { ok: false, error: "Invalid action" };
   if (/debug/i.test(String(action.type)) || action.type === "wonders") {
@@ -803,10 +852,15 @@ function handlePlayerAction(pName, action, now) {
     }
   }
   const result = applyAction(st, action, now);
+  if (result.ok && action.type === "chooseStartingIsland" && result.previousSpotId !== result.spotId) {
+    const previous = db.colonySpots.find((s) => s.id === result.previousSpotId);
+    if (previous && previous.claimedBy === "player:" + pName) previous.claimedBy = null;
+  }
   const sharedVillageChanged = result.ok && commitSharedVillagesFromPlayer(pName, st);
   ensureSharedWonders(now);
   if (result.ok) {
     saveDb();
+    if (action.type === "chooseStartingIsland") broadcastAllSnapshots();
     if (sharedVillageChanged && (action.type === "villageTakeover" || action.type === "unlockVillage" || action.type === "foundVillage" || action.type === "villageUpgrade" || action.type === "raidVillage")) {
       broadcastAllSnapshots();
     }

@@ -9,6 +9,10 @@ const TABLE_LEVELS = [1, 2, 5, 10, 20, 30, 40];
 function cityWith(levels) {
   const st = createInitialState(1_800_000_000_000);
   const city = st.cities[st.activeCityId];
+  // Baseline pacing is measured on a balanced island; island traits multiply these rates.
+  const twin = st.world.islands.find((i) => i.archetype === "twin");
+  city.islandId = twin.id;
+  city.islandTrait = { ...twin.trait };
   for (const [k, v] of Object.entries(levels)) city.buildings[k] = { level: v };
   return city;
 }

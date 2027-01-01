@@ -6,6 +6,7 @@
  *   - Exactly 12 coastal city spots evenly placed along the shoreline with pier headings
  * Zero DOM / Three.js dependencies — runs identically on Node server & browser.
  */
+import { ISLAND_ARCHETYPES, ISLAND_ARCHETYPE_ORDER, DEFAULT_WORLD_SEED } from "./data/islands.js";
 import { VILLAGE_TRADE_PAIRS, VILLAGES_PER_ISLAND, CITY_SPOTS_PER_ISLAND } from "./data/villages.js";
 
 export const ISLAND_DEFS = [
@@ -63,45 +64,515 @@ function seededRng(seed) {
   };
 }
 
-/**
- * Deterministic organic coastline radius multiplier for an island at polar angle `ang`.
- * Shared between pure world placement (coastal spots & inland villages) and 3D terrain mesh!
- */
-export function getIslandCoastRadius(isl, ang) {
-  const s = isl.seed || 11;
-  const warp =
-    1 +
-    Math.sin(ang * 2 + s * 0.7) * 0.13 +
-    Math.cos(ang * 3 - s * 1.1) * 0.09 +
-    Math.sin(ang * 5 + s * 0.4) * 0.04;
-  return isl.radius * warp;
+const TAU = Math.PI * 2;
+const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+const smooth = (a, b, v) => { const t = clamp((v - a) / (b - a), 0, 1); return t * t * (3 - 2 * t); };
+const adiff = (a, b) => Math.atan2(Math.sin(a - b), Math.cos(a - b));
+const round = (v, n = 100) => Math.round(v * n) / n;
+
+function worldRng(seed) {
+  let s = seed >>> 0;
+  return () => {
+    s = (s + 0x6d2b79f5) >>> 0;
+    let t = s;
+    t = Math.imul(t ^ (t >>> 15), t | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
 }
 
-/**
- * Deterministic island terrain height at local offset (lx, lz) from island center.
- * Produces natural beaches, a buildable coastal shelf, inland valley for 6 villages, and hills/peaks.
- */
+function shuffle(arr, rand) {
+  for (let i = arr.length - 1; i > 0; i--) {
+    const j = Math.floor(rand() * (i + 1));
+    [arr[i], arr[j]] = [arr[j], arr[i]];
+  }
+  return arr;
+}
+
+function hash2(x, y, s) {
+  let h = Math.imul(x | 0, 374761393) ^ Math.imul(y | 0, 668265263) ^ Math.imul(s | 0, 1442695041);
+  h = Math.imul(h ^ (h >>> 13), 1274126177);
+  return ((h ^ (h >>> 16)) >>> 0) / 4294967295;
+}
+
+function noise2(x, y, s) {
+  const ix = Math.floor(x), iy = Math.floor(y);
+  const fx = x - ix, fy = y - iy;
+  const ux = fx * fx * (3 - 2 * fx), uy = fy * fy * (3 - 2 * fy);
+  const a = hash2(ix, iy, s), b = hash2(ix + 1, iy, s);
+  const c = hash2(ix, iy + 1, s), d = hash2(ix + 1, iy + 1, s);
+  return (a + (b - a) * ux) * (1 - uy) + (c + (d - c) * ux) * uy;
+}
+
+function toLocal(isl, lx, lz) {
+  const r = isl.terrain.rotation, c = Math.cos(r), s = Math.sin(r);
+  return [(lx * c + lz * s) / isl.radius, (-lx * s + lz * c) / isl.radius];
+}
+
+export function islandLocalOffset(isl, u, v) {
+  const r = isl.terrain?.rotation || 0, c = Math.cos(r), s = Math.sin(r);
+  return { x: (u * c - v * s) * isl.radius, z: (u * s + v * c) * isl.radius };
+}
+
+function generateIslands(worldSeed) {
+  const rand = worldRng(worldSeed);
+  const pick = (arr) => arr[Math.floor(rand() * arr.length)];
+  const range = (a, b) => a + (b - a) * rand();
+  const int = (a, b) => a + Math.floor(rand() * (b - a + 1));
+
+  const islands = ISLAND_DEFS.map((d) => ({ ...d }));
+  // Shift each island slightly, retaining open sea between neighboring islands.
+  for (let i = 0; i < islands.length; i++) {
+    const isl = islands[i];
+    if (i === 0) continue; // Keep Delos as the map's central reference.
+    for (let attempt = 0; attempt < 8; attempt++) {
+      const x = round(ISLAND_DEFS[i].x + range(-3.2, 3.2));
+      const z = round(ISLAND_DEFS[i].z + range(-3.2, 3.2));
+      const safe = islands.every((o, j) => j === i || Math.hypot(o.x - x, o.z - z) >= (o.radius + isl.radius) * 1.22 + 1.5);
+      if (safe) { isl.x = x; isl.z = z; break; }
+    }
+  }
+
+  const remaining = shuffle([...ISLAND_ARCHETYPE_ORDER], rand);
+  const extras = shuffle([...ISLAND_ARCHETYPE_ORDER], rand).slice(0, Math.max(0, islands.length - remaining.length));
+  const pool = [...remaining, ...extras];
+  const order = shuffle(islands.map((_, i) => i), rand);
+
+  for (const i of order) {
+    const isl = islands[i];
+    let best = 0, bestScore = Infinity;
+    for (let p = 0; p < pool.length; p++) {
+      let score = rand() * 1.5;
+      for (const o of islands) {
+        if (!o.archetype || o.archetype !== pool[p]) continue;
+        const d = Math.hypot(o.x - isl.x, o.z - isl.z);
+        score += d < 65 ? 20 : 90 / d;
+      }
+      if (score < bestScore) { bestScore = score; best = p; }
+    }
+    isl.archetype = pool.splice(best, 1)[0];
+  }
+
+  // Repair close duplicates by swapping types between islands.
+  const mixPenalty = () => {
+    let penalty = 0;
+    for (let i = 0; i < islands.length; i++) {
+      for (let j = i + 1; j < islands.length; j++) {
+        const a = islands[i], b = islands[j];
+        if (a.archetype && a.archetype === b.archetype) {
+          const d = Math.hypot(a.x - b.x, a.z - b.z);
+          penalty += Math.max(0, 85 - d) ** 2;
+        }
+      }
+    }
+    return penalty;
+  };
+  for (let pass = 0; pass < 5; pass++) {
+    let improved = false;
+    let current = mixPenalty();
+    for (let i = 0; i < islands.length; i++) {
+      for (let j = i + 1; j < islands.length; j++) {
+        if (islands[i].archetype === islands[j].archetype) continue;
+        [islands[i].archetype, islands[j].archetype] = [islands[j].archetype, islands[i].archetype];
+        const next = mixPenalty();
+        if (next < current) { current = next; improved = true; }
+        else [islands[i].archetype, islands[j].archetype] = [islands[j].archetype, islands[i].archetype];
+      }
+    }
+    if (!improved) break;
+  }
+
+  // Shuffle coastal families and relief options independently for visible variety.
+  for (let i = 0; i < islands.length; i++) {
+    const isl = islands[i];
+    const arch = ISLAND_ARCHETYPES[isl.archetype];
+    const noiseSeed = Math.floor(rand() * 100000) + 1;
+    const modifiers = { ...arch.modifiers };
+    const primary = Object.keys(modifiers).find((k) => modifiers[k] > 0);
+    if (primary && isl.archetype !== "sacred") {
+      modifiers[primary] += pick([0, 0, 0, 2, -2]);
+    }
+    isl.trait = {
+      islandId: isl.id,
+      archetype: arch.id,
+      name: arch.name,
+      icon: arch.icon,
+      color: arch.color,
+      description: arch.description,
+      modifiers,
+    };
+
+    const shape = pick(arch.coasts);
+    const relief = pick(arch.reliefs);
+    const rotation = round(range(0, TAU), 10000);
+    const features = [];
+    const twin = isl.archetype === "twin";
+    const center = () => twin
+      ? [(rand() < 0.5 ? -1 : 1) * range(0.5, 0.72), range(-0.15, 0.15)]
+      : [range(-0.24, 0.24), range(-0.24, 0.24)];
+
+    const feature = (type, u, v, height, length, width) => {
+      const f = { type, u: round(u, 1000), v: round(v, 1000), height: round(height), length: round(length, 1000), width: round(width, 1000), angle: round(range(0, Math.PI), 1000) };
+      features.push(f);
+      return f;
+    };
+
+    if (relief === "peak") {
+      const [u, v] = center();
+      feature("peak", u, v, range(5.0, 6.6), range(0.28, 0.38), range(0.24, 0.32));
+    } else if (relief === "twin") {
+      const h = twin ? range(1.8, 2.8) : range(4.6, 6.2);
+      const a = range(0, Math.PI);
+      if (twin) {
+        feature("peak", -0.63, range(-0.1, 0.1), h, 0.25, 0.22);
+        feature("peak", 0.63, range(-0.1, 0.1), h * range(0.7, 1.1), 0.25, 0.22);
+      } else {
+        const sep = range(0.2, 0.27);
+        feature("peak", Math.cos(a) * sep, Math.sin(a) * sep, h, range(0.23, 0.29), 0.23);
+        feature("peak", -Math.cos(a) * sep, -Math.sin(a) * sep, h * range(0.75, 0.95), range(0.22, 0.28), 0.22);
+      }
+    } else if (relief === "ridge") {
+      const [u, v] = center();
+      feature("ridge", u * 0.5, v * 0.5, isl.archetype === "marble" ? range(5.0, 6.0) : range(3.0, 4.2), range(0.38, 0.52), range(0.16, 0.23));
+    } else if (relief === "plateau") {
+      const [u, v] = center();
+      feature("plateau", u * 0.6, v * 0.6, range(2.6, 3.8), range(0.35, 0.48), range(0.27, 0.36));
+    } else if (relief === "volcano") {
+      const [u, v] = center();
+      feature("volcano", u * 0.5, v * 0.5, range(5.5, 6.8), range(0.43, 0.51), range(0.42, 0.49));
+      features[features.length - 1].width = features[features.length - 1].length;
+    } else if (relief === "temple") {
+      const [u, v] = center();
+      feature("plateau", u * 0.5, v * 0.5, range(2.5, 3.2), 0.30, 0.30);
+    }
+
+    const hillCount = int(arch.hills[0], arch.hills[1]);
+    for (let h = 0; h < hillCount; h++) {
+      const a = rand() * TAU, d = range(0.08, 0.48);
+      const u = twin ? (h % 2 ? -1 : 1) * range(0.43, 0.78) : Math.cos(a) * d;
+      const v = twin ? range(-0.25, 0.25) : Math.sin(a) * d;
+      const height = isl.archetype === "forest" ? range(0.65, 1.25)
+        : isl.archetype === "plains" ? range(0.15, 0.35)
+        : range(0.6, 1.7);
+      feature(pick(["hill", "hill", "ridge", "plateau"]), u, v, height, range(0.16, 0.30), range(0.13, 0.24));
+    }
+
+    const bays = [];
+    const bayCount = shape === "twin" ? 0 : shape === "bays" ? int(2, 4) : int(0, 2);
+    for (let b = 0; b < bayCount; b++) {
+      bays.push({ angle: round((b / Math.max(1, bayCount)) * TAU + range(-0.45, 0.45), 1000), depth: round(range(0.13, 0.27), 1000), width: round(range(0.23, 0.43), 1000) });
+    }
+    const peninsulas = [];
+    if (shape !== "twin") {
+      const count = shape === "peninsula" ? int(1, 3) : int(0, 2);
+      for (let p = 0; p < count; p++) {
+        peninsulas.push({ angle: round(rand() * TAU, 1000), length: round(range(0.10, 0.21), 1000), width: round(range(0.16, 0.30), 1000) });
+      }
+    }
+
+    let water = null;
+    if (!twin && !["volcanic"].includes(isl.archetype) && rand() < 0.68) {
+      const kind = pick(["lake", "river"]);
+      const a = rand() * TAU;
+      water = {
+        kind,
+        u: round(Math.cos(a) * range(0.30, 0.48), 1000),
+        v: round(Math.sin(a) * range(0.30, 0.48), 1000),
+        angle: round(a, 1000),
+        size: round(range(0.10, 0.15), 1000),
+        bend: round(range(0.04, 0.10), 1000),
+      };
+    }
+
+    const clusters = [];
+    const clusterCount = int(3, 6);
+    for (let c = 0; c < clusterCount; c++) {
+      const a = rand() * TAU, d = Math.sqrt(rand()) * 0.62;
+      clusters.push({
+        u: round(twin ? (c % 2 ? -1 : 1) * range(0.4, 0.8) : Math.cos(a) * d, 1000),
+        v: round(twin ? range(-0.28, 0.28) : Math.sin(a) * d, 1000),
+        spread: round(range(0.12, 0.27), 1000),
+      });
+    }
+
+    isl.terrain = {
+      noiseSeed, rotation, shape, relief,
+      elongation: round(shape === "elongated" ? range(1.16, 1.24) : range(1.0, 1.1), 1000),
+      compression: round(shape === "elongated" ? range(0.62, 0.75) : range(0.80, 0.98), 1000),
+      phases: [round(rand() * TAU, 1000), round(rand() * TAU, 1000), round(rand() * TAU, 1000)],
+      roughness: round(range(0.07, 0.15), 1000),
+      crescent: round(range(0.42, 0.55), 1000),
+      lobes: [round(range(0.56, 0.63), 1000), round(range(0.50, 0.57), 1000), round(range(0.51, 0.56), 1000)],
+      sandbar: round(range(0.075, 0.11), 1000),
+      bays, peninsulas, features, water, clusters,
+      forestDensity: round(range(0.82, 1.18), 1000),
+      placementRotation: round(rand() * TAU, 1000),
+    };
+    isl.peak = round(Math.max(2.5, ...features.map((f) => f.height + 1.5)));
+  }
+  return islands;
+}
+
+/** Polar coastline radius shared by placement and rendering. */
+export function getIslandCoastRadius(isl, ang) {
+  const s = isl.seed || 11;
+  const tr = isl.terrain;
+  if (!tr) {
+    const warp = 1 + Math.sin(ang * 2 + s * 0.7) * 0.13 + Math.cos(ang * 3 - s * 1.1) * 0.09 + Math.sin(ang * 5 + s * 0.4) * 0.04;
+    return isl.radius * warp;
+  }
+  const a = ang - tr.rotation;
+  const c = Math.cos(a), sn = Math.sin(a);
+  if (tr.shape === "twin") {
+    let best = 0;
+    for (let side = -1; side <= 1; side += 2) {
+      const cx = side * tr.lobes[0];
+      const ax = side < 0 ? 0.56 : 0.55;
+      const bz = side < 0 ? tr.lobes[1] : tr.lobes[2];
+      const A = (c * c) / (ax * ax) + (sn * sn) / (bz * bz);
+      const B = (-2 * c * cx) / (ax * ax);
+      const C = (cx * cx) / (ax * ax) - 1;
+      const disc = B * B - 4 * A * C;
+      if (disc >= 0) {
+        const hi = (-B + Math.sqrt(disc)) / (2 * A);
+        if (hi > best) best = hi;
+      }
+    }
+    const bridge = Math.min(Math.abs(c) > 1e-8 ? tr.lobes[0] / Math.abs(c) : Infinity, Math.abs(sn) > 1e-8 ? tr.sandbar / Math.abs(sn) : Infinity);
+    return isl.radius * Math.min(1.25, Math.max(best, bridge));
+  }
+
+  let w = 1 / Math.sqrt((c * c) / (tr.elongation * tr.elongation) + (sn * sn) / (tr.compression * tr.compression));
+  const n1 = noise2(c * 1.8 + 4, sn * 1.8 + 4, tr.noiseSeed) - 0.5;
+  const n2 = noise2(c * 4.2 + 9, sn * 4.2 + 9, tr.noiseSeed + 7) - 0.5;
+  w += n1 * tr.roughness * 2 + n2 * 0.075;
+  if (tr.shape === "crescent") {
+    const d = adiff(a, 0);
+    w -= tr.crescent * Math.exp(-(d * d) / 0.30);
+    w += 0.13 * Math.exp(-Math.pow((Math.abs(d) - 1.35) / 0.55, 2));
+    // Curl the two arms inward at the opening.
+    w = Math.max(0.36, w);
+  } else if (tr.shape === "noise") {
+    w += 0.10 * Math.sin(3 * a + tr.phases[0]) + 0.055 * Math.cos(5 * a + tr.phases[1]);
+  }
+  for (const b of tr.bays) {
+    const d = adiff(a, b.angle);
+    w -= b.depth * Math.exp(-(d * d) / (2 * b.width * b.width));
+  }
+  for (const p of tr.peninsulas) {
+    const d = adiff(a, p.angle);
+    w += p.length * Math.exp(-(d * d) / (2 * p.width * p.width));
+  }
+  return isl.radius * clamp(w, 0.34, 1.24);
+}
+
+/** Shared inland water mask, in normalized island coordinates. */
+export function getIslandWater(isl, lx, lz) {
+  const tr = isl.terrain;
+  if (!tr?.water) return 0;
+  const [u, v] = toLocal(isl, lx, lz);
+  const w = tr.water;
+  if (w.kind === "lake") {
+    const du = (u - w.u) / (w.size * 1.25);
+    const dv = (v - w.v) / w.size;
+    const d = Math.sqrt(du * du + dv * dv) + (noise2(u * 8 + 3, v * 8 + 3, tr.noiseSeed) - 0.5) * 0.25;
+    return 1 - smooth(0.65, 1.05, d);
+  }
+  const c = Math.cos(w.angle), s = Math.sin(w.angle);
+  const along = u * c + v * s;
+  const across = -u * s + v * c;
+  const center = Math.sin((along - 0.18) * 6) * w.bend;
+  const width = 0.035 + 0.025 * smooth(0.2, 1.1, along);
+  return smooth(0.12, 0.25, along) * (1 - smooth(width * 0.55, width * 1.25, Math.abs(across - center)));
+}
+
+function reliefHeight(f, u, v) {
+  const du = u - f.u, dv = v - f.v;
+  const c = Math.cos(f.angle), s = Math.sin(f.angle);
+  const x = (du * c + dv * s) / f.length;
+  const y = (-du * s + dv * c) / f.width;
+  const q = x * x + y * y;
+  if (q > 9) return 0;
+  switch (f.type) {
+    case "peak": return f.height * Math.pow(Math.max(0, 1 - Math.sqrt(q) / 1.65), 1.45);
+    case "ridge": return f.height * Math.exp(-q * 1.15) * (0.88 + 0.12 * Math.cos(x * 5));
+    case "plateau": return f.height * (1 - smooth(0.55, 1.25, Math.sqrt(q)));
+    case "volcano": {
+      const d = Math.sqrt(q);
+      const cone = f.height * Math.pow(Math.max(0, 1 - d / 1.45), 1.05);
+      const crater = d < 0.34 ? f.height * 0.50 * (1 - smooth(0.12, 0.34, d)) : 0;
+      return Math.max(0, cone - crater);
+    }
+    default: return f.height * Math.exp(-q * 1.3);
+  }
+}
+
+/** Deterministic terrain height, shared by game data and renderer. */
 export function sampleIslandHeight(isl, lx, lz) {
   const dist = Math.hypot(lx, lz);
   const ang = Math.atan2(lz, lx);
   const coastR = getIslandCoastRadius(isl, ang);
   const t = dist / Math.max(1, coastR);
   if (t >= 1.18) return -3.2;
-
+  if (t >= 1) {
+    if (isl.terrain) return Math.max(-3.2, 0.28 - (t - 1) * 19.4);
+    return 0.28 - (t - 1) * 19;
+  }
   const s = isl.seed || 11;
-  // Gentle coastal beach shelf around t = 0.78..0.98, rising into inland hills & ridge
-  let h = 0;
-  if (t < 1.0) {
+  const tr = isl.terrain;
+  if (!tr) {
     const shoreFade = Math.pow(Math.max(0, 1 - t), 0.75);
     const valleyDip = Math.exp(-Math.pow((t - 0.42) / 0.18, 2)) * 0.45;
     const ridge = Math.sin(lx * 0.24 + s) * Math.cos(lz * 0.24 - s * 0.5) * 0.85;
     const peakBoost = Math.exp(-Math.pow(t / 0.28, 2)) * isl.peak * 0.55;
-    h = 0.28 + shoreFade * (isl.peak * 0.52) + peakBoost - valleyDip + ridge * Math.max(0, 1 - t * 1.05);
-  } else {
-    // Shallow turquoise shelf sloping under water
-    h = 0.28 - (t - 1.0) * 19.0;
+    return 0.28 + shoreFade * (isl.peak * 0.52) + peakBoost - valleyDip + ridge * Math.max(0, 1 - t * 1.05);
   }
+
+  const [u, v] = toLocal(isl, lx, lz);
+  const n = noise2(u * 3.5 + 12, v * 3.5 + 12, tr.noiseSeed + 19) - 0.5;
+  let base;
+  if (isl.archetype === "windswept") {
+    base = 0.28 + 1.85 * (1 - smooth(0.94, 1, t)) + 0.35 * (1 - t);
+  } else if (isl.archetype === "plains") {
+    base = 0.28 + 0.85 * smooth(0, 0.20, 1 - t);
+  } else {
+    base = 0.28 + 1.35 * Math.pow(1 - t, 0.85);
+  }
+
+  let relief = 0;
+  for (const f of tr.features) {
+    const h = reliefHeight(f, u, v);
+    // Keep mountains distinct while allowing smaller hills to merge naturally.
+    relief = Math.max(relief, h) + Math.min(relief, h) * 0.25;
+  }
+  if (tr.relief === "none" && isl.archetype === "forest") relief = Math.min(relief, 1.35);
+
+  const inland = 1 - smooth(0.62, 0.84, t);
+  const rough = isl.archetype === "marble" || isl.archetype === "volcanic" ? 0.65 : isl.archetype === "plains" ? 0.08 : 0.28;
+  let h = base + relief * inland + n * rough * (1 - t);
+
+  if (tr.shape === "twin") {
+    const sandbar = 1 - smooth(0.16, 0.34, Math.abs(u));
+    h = h * (1 - sandbar) + 0.30 * sandbar;
+  }
+  const water = getIslandWater(isl, lx, lz);
+  if (water > 0) h -= water * (tr.water.kind === "lake" ? 0.48 : 0.42) * smooth(0, 0.12, 1 - t);
   return h;
+}
+
+export function isWalkableIslandTerrain(isl, lx, lz, inland = true) {
+  const t = Math.hypot(lx, lz) / getIslandCoastRadius(isl, Math.atan2(lz, lx));
+  if (t > (inland ? 0.63 : 0.93)) return false;
+  const h = sampleIslandHeight(isl, lx, lz);
+  if (h < 0.4 || getIslandWater(isl, lx, lz) > 0.05) return false;
+  if (isl.terrain?.shape === "twin" && Math.abs(toLocal(isl, lx, lz)[0]) < 0.30) return false;
+  const e = 0.65;
+  const gx = (sampleIslandHeight(isl, lx + e, lz) - sampleIslandHeight(isl, lx - e, lz)) / (2 * e);
+  const gz = (sampleIslandHeight(isl, lx, lz + e) - sampleIslandHeight(isl, lx, lz - e)) / (2 * e);
+  return Math.hypot(gx, gz) < (inland ? 0.85 : 1.5) && (!inland || h < 4.5);
+}
+
+export function getIslandCoastNormal(isl, ang) {
+  const e = 0.01;
+  const point = (a) => {
+    const r = getIslandCoastRadius(isl, a);
+    return [Math.cos(a) * r, Math.sin(a) * r];
+  };
+  const p0 = point(ang - e), p1 = point(ang + e);
+  const tx = p1[0] - p0[0], tz = p1[1] - p0[1];
+  let nx = tz, nz = -tx;
+  const len = Math.hypot(nx, nz) || 1;
+  nx /= len; nz /= len;
+  const rx = Math.cos(ang), rz = Math.sin(ang);
+  // Blend slightly toward the radial direction at sharp bays.
+  let dot = nx * rx + nz * rz;
+  if (dot < 0.65) {
+    nx = nx * 0.45 + rx * 0.55;
+    nz = nz * 0.45 + rz * 0.55;
+  }
+  const normal = Math.atan2(nz, nx);
+  return round(normal, 1000);
+}
+
+function placeVariedVillages(isl, villages) {
+  const tr = isl.terrain;
+  const rand = worldRng(tr.noiseSeed * 31 + 7);
+  const candidates = [];
+  for (let i = 0; i < 260; i++) {
+    let a = tr.rotation + tr.placementRotation + rand() * TAU;
+    let t = 0.25 + rand() * 0.36;
+    if (tr.shape === "twin") {
+      // Distribute across both lobes, away from the sandbar.
+      const side = i % 2;
+      a = tr.rotation + (side ? Math.PI : 0) + (rand() - 0.5) * 1.5;
+      t = 0.34 + rand() * 0.28;
+    }
+    const r = getIslandCoastRadius(isl, a) * t;
+    const lx = Math.cos(a) * r, lz = Math.sin(a) * r;
+    if (!isWalkableIslandTerrain(isl, lx, lz, true)) continue;
+    candidates.push({ lx, lz, side: toLocal(isl, lx, lz)[0] < 0 ? 0 : 1 });
+  }
+  if (candidates.length < villages.length) {
+    for (let i = 0; i < 360; i++) {
+      const a = (i / 360) * TAU;
+      for (const t of [0.22, 0.32, 0.42, 0.52, 0.60]) {
+        const r = getIslandCoastRadius(isl, a) * t;
+        const lx = Math.cos(a) * r, lz = Math.sin(a) * r;
+        if (sampleIslandHeight(isl, lx, lz) > 0.4 && getIslandWater(isl, lx, lz) < 0.05 &&
+            (tr.shape !== "twin" || Math.abs(toLocal(isl, lx, lz)[0]) >= 0.3)) {
+          candidates.push({ lx, lz, side: toLocal(isl, lx, lz)[0] < 0 ? 0 : 1 });
+        }
+      }
+    }
+  }
+  const chosen = [];
+  for (let i = 0; i < villages.length; i++) {
+    const pool = tr.shape === "twin" ? candidates.filter((c) => c.side === i % 2) : candidates;
+    let best = pool[0], bestScore = -Infinity;
+    if (!chosen.length) {
+      best = pool[Math.floor(rand() * pool.length)];
+    } else {
+      for (const c of pool) {
+        let min = Infinity;
+        for (const p of chosen) min = Math.min(min, Math.hypot(c.lx - p.lx, c.lz - p.lz));
+        const score = min * (0.90 + rand() * 0.20);
+        if (score > bestScore) { bestScore = score; best = c; }
+      }
+    }
+    chosen.push(best);
+    villages[i].x = round(isl.x + best.lx);
+    villages[i].z = round(isl.z + best.lz);
+  }
+  return villages;
+}
+
+function variedCoastAngles(isl, count) {
+  const tr = isl.terrain;
+  const rand = worldRng(tr.noiseSeed * 17 + 91);
+  const start = tr.rotation + tr.placementRotation;
+  const N = 360;
+  const cumulative = [0];
+  let prev = null;
+  for (let i = 0; i <= N; i++) {
+    const a = start + (i / N) * TAU;
+    const r = getIslandCoastRadius(isl, a);
+    const p = [Math.cos(a) * r, Math.sin(a) * r];
+    if (prev) {
+      let weight = 1;
+      if (tr.shape === "twin" && Math.abs(Math.cos(a - tr.rotation) * r / isl.radius) < 0.30) weight = 0;
+      cumulative.push(cumulative[cumulative.length - 1] + Math.hypot(p[0] - prev[0], p[1] - prev[1]) * weight);
+    }
+    prev = p;
+  }
+  const total = cumulative[cumulative.length - 1];
+  const angles = [];
+  let j = 1;
+  for (let i = 0; i < count; i++) {
+    const target = ((i + 0.5 + (rand() - 0.5) * 0.30) / count) * total;
+    while (j < N && cumulative[j] < target) j++;
+    angles.push(adiff(start + (j / N) * TAU, 0));
+  }
+  return angles;
 }
 
 /** Deterministically builds the 6 inland farming villages for one island, each with 1 unique trade pair. */
@@ -146,6 +617,7 @@ export function generateIslandVillages(isl) {
       upgrade: null,
     });
   }
+  if (isl.terrain) return placeVariedVillages(isl, villages);
   return villages;
 }
 
@@ -153,11 +625,66 @@ export function generateIslandVillages(isl) {
 export function generateIslandCitySpots(isl) {
   const spots = [];
   const startAngle = ((isl.seed % 12) / 12) * Math.PI * 2;
+  const variedAngles = isl.terrain ? variedCoastAngles(isl, CITY_SPOTS_PER_ISLAND) : null;
   for (let i = 0; i < CITY_SPOTS_PER_ISLAND; i++) {
-    const ang = startAngle + (i / CITY_SPOTS_PER_ISLAND) * Math.PI * 2;
-    const coastR = getIslandCoastRadius(isl, ang);
+    let ang = variedAngles ? variedAngles[i] : startAngle + (i / CITY_SPOTS_PER_ISLAND) * Math.PI * 2;
+    let coastR = getIslandCoastRadius(isl, ang);
     // Right near the coast (84% of coastline radius) with outward sea angle for the pier
-    const r = coastR * 0.84;
+    let fraction = 0.84;
+    const r0Ang = ang;
+    let normal = Math.round(ang * 1000) / 1000;
+    if (isl.terrain) {
+      fraction = 0.82 + ((isl.terrain.noiseSeed + i * 7) % 5) * 0.015;
+      // Choose a coastal position whose pier reaches open water.
+      const coast = coastR;
+      normal = getIslandCoastNormal(isl, r0Ang);
+      const reachesSea = (f, direction) => {
+        const x = Math.cos(r0Ang) * coast * f;
+        const z = Math.sin(r0Ang) * coast * f;
+        if (!isWalkableIslandTerrain(isl, x, z, false)) return false;
+        let leftLand = false;
+        for (let d = 0.5; d <= isl.radius * 0.40; d += 0.5) {
+          const px = x + Math.cos(direction) * d;
+          const pz = z + Math.sin(direction) * d;
+          const pt = Math.hypot(px, pz) / getIslandCoastRadius(isl, Math.atan2(pz, px));
+          if (pt >= 1) leftLand = true;
+          else if (leftLand) return false;
+        }
+        return leftLand;
+      };
+      if (!reachesSea(fraction, normal)) {
+        let found = false;
+        for (const direction of [normal, round(ang, 1000)]) {
+          for (const f of [fraction, 0.86, 0.89, 0.91]) {
+            if (reachesSea(f, direction)) { fraction = f; normal = direction; found = true; break; }
+          }
+          if (found) break;
+        }
+        if (!found) {
+          outer: for (const delta of [0.06, -0.06, 0.12, -0.12, 0.18, -0.18, 0.24, -0.24]) {
+            const a = adiff(ang + delta, 0);
+            const cr = getIslandCoastRadius(isl, a);
+            const direction = Math.round(a * 1000) / 1000;
+            for (const f of [0.82, 0.85, 0.88]) {
+              const x = Math.cos(a) * cr * f, z = Math.sin(a) * cr * f;
+              if (!isWalkableIslandTerrain(isl, x, z, false)) continue;
+              let left = false, valid = true;
+              for (let d = 0.5; d <= isl.radius * 0.40; d += 0.5) {
+                const px = x + Math.cos(direction) * d, pz = z + Math.sin(direction) * d;
+                const pt = Math.hypot(px, pz) / getIslandCoastRadius(isl, Math.atan2(pz, px));
+                if (pt >= 1) left = true;
+                else if (left) { valid = false; break; }
+              }
+              if (left && valid) {
+                ang = a; coastR = cr; fraction = f; normal = direction;
+                break outer;
+              }
+            }
+          }
+        }
+      }
+    }
+    const r = coastR * fraction;
     const x = Math.round((isl.x + Math.cos(ang) * r) * 100) / 100;
     const z = Math.round((isl.z + Math.sin(ang) * r) * 100) / 100;
     spots.push({
@@ -167,7 +694,7 @@ export function generateIslandCitySpots(isl) {
       name: `${isl.name} ${BAY_NAMES[i % BAY_NAMES.length]}`,
       x,
       z,
-      coastAngle: Math.round(ang * 1000) / 1000,
+      coastAngle: normal,
       claimedBy: null,
     });
   }
@@ -184,8 +711,27 @@ export function findNearestEmptySpot(world, islandId, x = 0, z = 0) {
   return spots[0];
 }
 
-export function createInitialWorld(now = Date.now()) {
-  const islands = ISLAND_DEFS.map((isl) => ({ ...isl }));
+const worldCache = new Map();
+
+/** Cached deterministic generation; each caller receives an independent mutable world. */
+export function createInitialWorld(now = Date.now(), worldSeed = DEFAULT_WORLD_SEED) {
+  const seed = worldSeed >>> 0;
+  let base = worldCache.get(seed);
+  if (!base) {
+    base = generateInitialWorld(0, seed);
+    if (worldCache.size >= 8) worldCache.delete(worldCache.keys().next().value);
+    worldCache.set(seed, base);
+  }
+  const world = JSON.parse(JSON.stringify(base));
+  for (const id of Object.keys(base.aiCities)) {
+    const initial = base.aiCities[id].nextAiActionAt;
+    if (initial < 9e15) world.aiCities[id].nextAiActionAt = initial + now;
+  }
+  return world;
+}
+
+function generateInitialWorld(now = Date.now(), worldSeed = DEFAULT_WORLD_SEED) {
+  const islands = generateIslands(worldSeed >>> 0);
   const villages = [];
   const colonySpots = [];
 
@@ -339,6 +885,8 @@ export function createInitialWorld(now = Date.now()) {
   };
 
   return {
+    layoutVersion: 22,
+    seed: worldSeed >>> 0,
     islands,
     villages,
     villageSpots: [], // Legacy empty-spot flow replaced by per-player Grepolis-style village unlocking
@@ -395,4 +943,69 @@ export function distanceBetween(a, b) {
 
 export function getDistance(a, b) {
   return Math.hypot((a?.x || 0) - (b?.x || 0), (a?.z || 0) - (b?.z || 0));
+}
+
+/** Preserve island, entity ids and ownership while moving a saved v20/v21 world to new terrain. */
+export function migrateIslandLayout(data, now = Date.now(), forcedSeed = null) {
+  const world = data.world;
+  const seed = forcedSeed ?? world.seed ?? DEFAULT_WORLD_SEED;
+  const fresh = createInitialWorld(now, seed);
+  const oldSpots = world.colonySpots || [];
+  const oldSpotMap = new Map(oldSpots.map((s) => [s.id, s]));
+  const previousIslands = world.islands || [];
+
+  world.islands = fresh.islands.map((isl) => {
+    const prev = previousIslands.find((o) => o.id === isl.id);
+    return prev ? { ...prev, ...isl } : isl;
+  });
+  for (const prev of previousIslands) {
+    if (!fresh.islands.some((i) => i.id === prev.id)) world.islands.push(prev);
+  }
+
+  const oldVillages = new Map((world.villages || []).map((v) => [v.id, v]));
+  world.villages = fresh.villages.map((fv) => {
+    const prev = oldVillages.get(fv.id);
+    if (!prev) return fv;
+    return { ...fv, ...prev, x: fv.x, z: fv.z, islandId: fv.islandId, trade: prev.trade || fv.trade };
+  });
+  for (const v of oldVillages.values()) {
+    if (!fresh.villages.some((f) => f.id === v.id)) world.villages.push(v);
+  }
+
+  world.colonySpots = fresh.colonySpots.map((sp) => {
+    const prev = oldSpotMap.get(sp.id);
+    if (prev) return { ...sp, claimedBy: prev.claimedBy ?? null };
+    return { ...sp, claimedBy: sp.claimedBy === "self" ? null : sp.claimedBy };
+  });
+
+  const used = new Set();
+  const moveCity = (city, key) => {
+    if (!city) return;
+    let id = city.spotId;
+    let old = oldSpots.find((s) => s.id === id && s.islandId === city.islandId);
+    if (!old && city.islandId) {
+      const same = oldSpots.filter((s) => s.islandId === city.islandId);
+      const matching = same.filter((s) => !used.has(s.id));
+      const owned = matching.find((s) => s.claimedBy === key);
+      const pool = matching.length ? matching : same;
+      old = same.find((s) => Math.hypot(s.x - city.x, s.z - city.z) < 0.05)
+        || owned
+        || [...pool].sort((a, b) => Math.hypot(a.x - city.x, a.z - city.z) - Math.hypot(b.x - city.x, b.z - city.z))[0];
+      id = old?.id;
+    }
+    let spot = world.colonySpots.find((s) => s.id === id && s.islandId === city.islandId);
+    if (!spot) spot = world.colonySpots.find((s) => s.islandId === city.islandId && !s.claimedBy && !used.has(s.id));
+    if (spot) {
+      city.x = spot.x;
+      city.z = spot.z;
+      city.spotId = spot.id;
+      used.add(spot.id);
+      if (!spot.claimedBy) spot.claimedBy = key;
+    }
+  };
+  for (const [aid, ai] of Object.entries(world.aiCities || {})) moveCity(ai, aid);
+  for (const city of Object.values(data.cities || {})) moveCity(city, "self");
+
+  world.seed = fresh.seed;
+  world.layoutVersion = 22;
 }

@@ -1,3 +1,4 @@
+import { canChooseStartingIsland } from './game/state.js';
 import * as THREE from "three";
 import { createGameStore, getActiveCity } from "./game/state.js";
 import { createWonderDebugState, isWonderDebugRequested, DEBUG_WONDERS_STORAGE_KEY } from "./game/debug-wonders.js";
@@ -55,7 +56,7 @@ function boot() {
     46,
     window.innerWidth / window.innerHeight,
     0.5,
-    320
+    1000
   );
 
   // 4. World renderers
@@ -330,6 +331,7 @@ function boot() {
 
   // 7. Mobile-first touch & mouse camera controls
   const cameraCtrl = createCameraController(camera, canvas, {
+    getMaxDistance: () => viewMode === "map" ? 320 : 130,
     onTap: handleCanvasTap,
     onZoomOutThreshold: () => {
       if (viewMode === "city") transitionView("map");
@@ -338,6 +340,21 @@ function boot() {
       if (viewMode === "map") transitionView("city");
     },
   });
+
+  // Access to the island comparison picker from the world map.
+  const islandPickerChip = document.createElement("button");
+  islandPickerChip.id = "island-picker-chip";
+  islandPickerChip.className = "island-start-chip hidden";
+  document.getElementById("game-root").appendChild(islandPickerChip);
+  const openIslandPicker = () => senateUI.openColonyPicker(canChooseStartingIsland(store.getState()) ? "start" : "colony");
+  islandPickerChip.addEventListener("click", openIslandPicker);
+  window.addEventListener("crotopia:choose-starting-island", openIslandPicker);
+  const updateIslandPickerChip = () => {
+    islandPickerChip.classList.toggle("hidden", viewMode !== "map");
+    islandPickerChip.textContent = canChooseStartingIsland(store.getState()) ? "🏝️ Choose starting island" : "🏝️ Compare islands";
+  };
+  store.subscribe(updateIslandPickerChip);
+  setInterval(updateIslandPickerChip, 400);
 
   // Sync initial visuals & HUD from state
   const initialState = store.getState();
@@ -478,6 +495,7 @@ function boot() {
     cameraCtrl,
     openVillage: (id, sub) => senateUI.openVillage(id, sub),
     openIsland: (id) => senateUI.openIsland(id),
+    openColonyPicker: (mode) => senateUI.openColonyPicker(mode),
     openColonySpot: (id) => senateUI.openColonySpot(id),
     openRaidResult: (report) => senateUI.openRaidResult(report),
     openAiCity: (id) => senateUI.openAiCity(id),

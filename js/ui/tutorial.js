@@ -67,8 +67,25 @@ export function maybeShowTutorial() {
       </div>
     `;
   }
-
+  const addIslandChoice = () => {
+    if (step !== STEPS.length - 1) return;
+    const actions = backdrop.querySelector(".popup-actions");
+    if (!actions || actions.querySelector("[data-tut-islands]")) return;
+    const b = document.createElement("button");
+    b.className = "btn-secondary";
+    b.dataset.tutIslands = "true";
+    b.textContent = "🏝️ Choose starting island";
+    actions.appendChild(b);
+  };
   backdrop.addEventListener("click", (e) => {
+    if (e.target.closest("[data-tut-next]")) setTimeout(addIslandChoice, 0);
+  });
+  backdrop.addEventListener("click", (e) => {
+    if (e.target.closest("[data-tut-islands]")) {
+      finish();
+      window.dispatchEvent(new Event("crotopia:choose-starting-island"));
+      return;
+    }
     if (e.target.closest("[data-tut-skip]")) {
       finish();
     } else if (e.target.closest("[data-tut-next]")) {

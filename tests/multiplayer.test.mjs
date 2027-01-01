@@ -56,6 +56,18 @@ test("3-client shared-world PvP multiplayer: presence, alliance, support, PvP at
     const leoCity = rivals1.find((c) => c.owner === "Leonidas");
     assert.ok(leoCity, "Leonidas city visible");
 
+    // Shared islands and traits are identical for every multiplayer client.
+    for (const c of [c1, c2, c3]) {
+      const st = c.getState();
+      assert.equal(st.world.layoutVersion, 22);
+      assert.equal(st.world.seed, c1.getState().world.seed);
+      assert.deepEqual(st.world.islands.map((i) => i.trait), c1.getState().world.islands.map((i) => i.trait));
+      for (const city of Object.values(st.cities)) {
+        const isl = st.world.islands.find((i) => i.id === city.islandId);
+        assert.deepEqual(city.islandTrait.modifiers, isl.trait.modifiers);
+      }
+    }
+
     // 2. CoinBaron founds alliance, Athena joins, and CoinBaron sends PM to Leonidas
     c1.send({ type: "action", requestId: 1, action: { type: "createAlliance", name: "Crotopia Pact", tag: "CRO" } });
     await new Promise((r) => setTimeout(r, 200));

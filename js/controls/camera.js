@@ -7,12 +7,14 @@ import * as THREE from "three";
  * - 2-finger twist / right-mouse drag (or Shift+drag): smooth yaw/pitch rotation
  * - Clean tap vs. drag detection for building selection
  */
-export function createCameraController(camera, domElement, { onTap, onZoomOutThreshold, onZoomInThreshold } = {}) {
+export function createCameraController(camera, domElement, { onTap, onZoomOutThreshold, onZoomInThreshold, getMaxDistance } = {}) {
   // Shift the portrait city down slightly to clear the quest card and resource bar.
   const portrait = window.innerHeight > window.innerWidth;
   const target = new THREE.Vector3(portrait ? -0.85 : 0, 1.4, portrait ? 0.85 : 3.2);
   let yaw = 0.35;      // Radians around Y axis
   let pitch = 0.72;    // Radians from horizontal (0.42..1.25)
+  let MAX_DIST = 130;
+  const updateMaxDistance = () => { MAX_DIST = getMaxDistance ? getMaxDistance() : 130; };
   let distance = window.innerHeight > window.innerWidth ? 56 : 49;   // Distance from target (15..68)
 
   // Inertia velocities
@@ -25,7 +27,6 @@ export function createCameraController(camera, domElement, { onTap, onZoomOutThr
   const MIN_PITCH = 0.42;
   const MAX_PITCH = 1.26;
   const MIN_DIST = 15;
-  const MAX_DIST = 130;
   let glide = null; // { x, z, dist }
   let lastZoomTriggerAt = 0;
   const PAN_LIMIT = 115;
@@ -38,6 +39,7 @@ export function createCameraController(camera, domElement, { onTap, onZoomOutThr
   let tapCandidate = null;
 
   function clampState() {
+    updateMaxDistance();
     pitch = THREE.MathUtils.clamp(pitch, MIN_PITCH, MAX_PITCH);
     distance = THREE.MathUtils.clamp(distance, MIN_DIST, MAX_DIST);
     target.x = THREE.MathUtils.clamp(target.x, -PAN_LIMIT, PAN_LIMIT);
@@ -264,10 +266,12 @@ export function createCameraController(camera, domElement, { onTap, onZoomOutThr
       clampState();
     }
 
-    const horiz = Math.cos(pitch) * distance;
+    const farBlend = THREE.MathUtils.clamp((distance - 100) / 160, 0, 1);
+    const viewPitch = pitch + (Math.max(pitch, 1.18) - pitch) * farBlend;
+    const horiz = Math.cos(viewPitch) * distance;
     camera.position.set(
       target.x + Math.sin(yaw) * horiz,
-      target.y + Math.sin(pitch) * distance,
+      target.y + Math.sin(viewPitch) * distance,
       target.z + Math.cos(yaw) * horiz
     );
     camera.lookAt(target);
@@ -292,6 +296,7 @@ export function createCameraController(camera, domElement, { onTap, onZoomOutThr
   update(0);
 
   function glideTo(pos, dist = 34) {
+    updateMaxDistance();
     if (!pos) return;
     velX = velZ = velDist = 0;
     glide = {
@@ -302,6 +307,7 @@ export function createCameraController(camera, domElement, { onTap, onZoomOutThr
   }
 
   function setDistance(d) {
+    updateMaxDistance();
     distance = THREE.MathUtils.clamp(d, MIN_DIST, MAX_DIST);
     velDist = 0;
   }

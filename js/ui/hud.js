@@ -1,4 +1,5 @@
 import { incomingVisible } from "../game/landmarks.js";
+import { formatIslandEffects } from "../game/data/islands.js";
 import {
   BUILDING_DEFS,
   UNIT_DEFS,
@@ -311,6 +312,17 @@ export function createHud(store, { onOpenSenate, onOpenBarracks, onOpenHarbor, o
     elSilver.textContent = Math.floor(city.resources.silver).toLocaleString();
     if (elReputation) elReputation.textContent = Math.floor(Math.max(0, Number(state.reputation) || 0)).toLocaleString();
 
+    for (const key of ["wood", "stone", "silver"]) {
+      const pillEl = document.querySelector('.res-pill[data-res="' + key + '"]');
+      const b = rates.breakdown?.[key];
+      if (pillEl && b) {
+        const tr = rates.island;
+        pillEl.title = key[0].toUpperCase() + key.slice(1) + ": " + b.beforeIsland.toFixed(1) + "/min before island trait"
+          + (tr ? "\n" + tr.name + " (" + formatIslandEffects(tr) + "): " + (b.islandDelta >= 0 ? "+" : "") + b.islandDelta.toFixed(1) + "/min" : "")
+          + "\nTotal: +" + rates.perMin[key] + "/min";
+      }
+    }
+
     elRateWood.textContent = `+${rates.perMin.wood}/m`;
     elRateStone.textContent = `+${rates.perMin.stone}/m`;
     elRateSilver.textContent = `+${rates.perMin.silver}/m`;
@@ -356,6 +368,47 @@ export function createHud(store, { onOpenSenate, onOpenBarracks, onOpenHarbor, o
     } else {
       elQueuePill.classList.add("hidden");
     }
+  }
+
+  for (const key of ["wood", "stone", "silver"]) {
+    const pillEl = document.querySelector('.res-pill[data-res="' + key + '"]');
+    if (!pillEl) continue;
+    pillEl.style.cursor = "pointer";
+    pillEl.setAttribute("role", "button");
+    pillEl.setAttribute("tabindex", "0");
+    const showProduction = () => {
+      const existing = document.getElementById("production-breakdown");
+      if (existing) {
+        existing.remove();
+        if (existing.dataset.resource === key) return;
+      }
+      document.getElementById("pop-breakdown")?.remove();
+      const st = store.getState();
+      const city = getActiveCity(st);
+      const rates = getProductionRates(st);
+      const b = rates.breakdown[key];
+      const tr = rates.island;
+      const tip = document.createElement("div");
+      tip.id = "production-breakdown";
+      tip.className = "production-breakdown";
+      tip.dataset.resource = key;
+      tip.setAttribute("role", "tooltip");
+      const names = { wood: "🪵 Wood", stone: "🪨 Stone", silver: "🪙 Silver" };
+      const n = (v) => (Math.round(v * 10) / 10).toFixed(1);
+      tip.innerHTML = "<div class='production-breakdown-header'><strong>" + names[key] + " production</strong><button type='button' aria-label='Close production details'>✕</button></div>"
+        + "<div class='production-row'><span>Buildings and city bonuses</span><span>" + n(b.beforeIsland) + "/min</span></div>"
+        + (tr ? "<div class='production-row'><span>" + tr.icon + " " + tr.name + " (" + (b.islandPct > 0 ? "+" : "") + b.islandPct + "%)</span><span>" + (b.islandDelta >= 0 ? "+" : "") + n(b.islandDelta) + "/min</span></div>" : "")
+        + "<div class='production-row production-total'><span>Total</span><span>+" + rates.perMin[key] + "/min</span></div>"
+        + (tr ? "<div style='margin-top:8px;line-height:1.4'>" + tr.name + ": " + formatIslandEffects(tr) + "</div>" : "")
+        + "<div style='margin-top:6px;font-size:11px'>City bonuses include Temple (+" + Math.round(rates.templeBonusPct) + "%), research, landmarks and active boosters.</div>";
+      document.getElementById("game-root").appendChild(tip);
+      tip.addEventListener("click", (e) => { e.stopPropagation(); tip.remove(); });
+      setTimeout(() => tip.remove(), 8000);
+    };
+    pillEl.addEventListener("click", showProduction);
+    pillEl.addEventListener("keydown", (e) => {
+      if (e.key === "Enter" || e.key === " ") { e.preventDefault(); showProduction(); }
+    });
   }
 
   const pill = document.querySelector(".res-pop");

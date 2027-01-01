@@ -8,8 +8,19 @@ import { UNIT_DEFS } from "./data/units.js";
 import { isBoosterActive } from "./boosters.js";
 import { nextRandom, randomInt } from "./rng.js";
 import { getDistance } from "./world.js";
+import { islandMultiplier } from "./data/islands.js";
 
 export function computeTravelSec(origin, target, units, options = {}) {
+  const base = computeBaseTravelSec(origin, target, units, options);
+  const mult = islandMultiplier(origin, "naval");
+  if (mult === 1 || options.kind === "village") return base;
+  const sameIsland = Boolean(origin?.islandId && target?.islandId && origin.islandId === target.islandId);
+  const naval = (origin?.islandId && target?.islandId && !sameIsland) ||
+    Object.entries(units || {}).some(([id, count]) => count > 0 && UNIT_DEFS[id]?.category === "naval");
+  return naval && !sameIsland ? Math.max(4, Math.round(base / mult)) : base;
+}
+
+function computeBaseTravelSec(origin, target, units, options = {}) {
   const dist = Math.max(4, getDistance(origin, target));
   let slowest = 30;
   for (const [id, count] of Object.entries(units || {})) {

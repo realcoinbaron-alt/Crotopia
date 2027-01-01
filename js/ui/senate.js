@@ -1,3 +1,4 @@
+import { formatIslandEffects } from "../game/data/islands.js";
 import { TRAINING_OUTPOST_ID, TRAINING_STAGES, ATTACK_TYPE_META, getCurrentTrainingStage, getUnitCounterProfile, analyzeGarrison, buildAvailableRecommended } from "../game/training.js";
 import {
   BUILDING_DEFS,
@@ -24,7 +25,7 @@ import {
   getTotalArmyCount,
   getUpgradeCost,
 } from "../game/production.js";
-import { MAX_BUILD_QUEUE, MAX_RECRUIT_QUEUE, canUpgradeVillage, getVillageDelivery, countTakenOverVillages, controlsVillage, getActiveCity, ownsCityOnIsland, villageClaimCost, villageUnlockCost, countUnlockedVillagesOnIsland, villageOwnerLabel } from "../game/state.js";
+import { canChooseStartingIsland, MAX_BUILD_QUEUE, MAX_RECRUIT_QUEUE, canUpgradeVillage, getVillageDelivery, countTakenOverVillages, controlsVillage, getActiveCity, ownsCityOnIsland, villageClaimCost, villageUnlockCost, countUnlockedVillagesOnIsland, villageOwnerLabel } from "../game/state.js";
 import { VILLAGE_MAX_LEVEL, VILLAGE_CLAIM, getVillageLevelDef, getVillageUpgradeCost , getVillageTradeRatio, VILLAGES_PER_ISLAND } from "../game/data/villages.js";
 import { getAllQuests } from "../game/quests.js";
 import { computeTravelSec } from "../game/combat.js";
@@ -1044,7 +1045,7 @@ export function createSenateUI(store, { onClose, showToast, onGuideQuest, onSele
         </div>
         <button class="btn-close" data-close="true" aria-label="Close">✕</button>
       </div>
-      <div class="popup-body"><div class="senate-list">${rows}</div></div>
+      <div class="popup-body">${islandTraitHtml(state, isl.id)}<div class="colony-picker-tabs"><button class="btn-secondary" data-colony-picker="${canChooseStartingIsland(state) ? "start" : "colony"}">🏝️ Compare islands to settle</button></div><div class="senate-list">${rows}</div></div>
     `;
   }
 
@@ -1400,6 +1401,7 @@ export function createSenateUI(store, { onClose, showToast, onGuideQuest, onSele
         <button class="btn-close" data-close="true" aria-label="Close">✕</button>
       </div>
       <div class="popup-body">
+        ${islandTraitHtml(store.getState(), ai.islandId)}
         <div class="stat-grid">
           <div class="stat-box"><div class="stat-label">Route</div><div class="stat-value">${sameIsland ? "Land (Same Island)" : "Sea (Requires Transports)"}</div></div>
           <div class="stat-box"><div class="stat-label">Status</div><div class="stat-value">${isHuman ? "Live Player Polis" : `${Object.values(ai.units || {}).reduce((a, b) => a + b, 0)} garrison`}</div></div>
@@ -1622,6 +1624,49 @@ export function createSenateUI(store, { onClose, showToast, onGuideQuest, onSele
     `;
   }
 
+  function islandTraitHtml(state, islandId, compact = false) {
+    const isl = state.world?.islands?.find((i) => i.id === islandId);
+    const tr = isl?.trait;
+    if (!tr) return "";
+    const effects = formatIslandEffects(tr);
+    return "<div class='island-trait-card" + (compact ? " compact" : "") + "' data-island-trait='" + tr.archetype + "'>" +
+      "<div class='island-trait-title'>" + tr.icon + " " + tr.name + "<span>" + isl.name + "</span></div>" +
+      "<div class='island-trait-effects'>" + effects + "</div>" +
+      (compact ? "" : "<div class='island-trait-desc'>" + tr.description + "</div>") +
+      "</div>";
+  }
+
+  function openColonyPicker(mode = "colony") {
+    activeMode = { kind: "colonyPicker", mode };
+    backdrop.classList.remove("hidden");
+    render(store.getState());
+  }
+
+  function renderColonyPicker(state, mode) {
+    const active = getActiveCity(state);
+    const canStart = canChooseStartingIsland(state);
+    const starting = mode === "start" && canStart;
+    const islands = [...(state.world?.islands || [])];
+    if (!starting) islands.sort((a, b) => Math.hypot(a.x - active.x, a.z - active.z) - Math.hypot(b.x - active.x, b.z - active.z));
+    const rows = islands.map((isl) => {
+      const free = state.world.colonySpots.filter((s) => s.islandId === isl.id && !s.claimedBy);
+      const current = starting && active.islandId === isl.id;
+      const action = starting
+        ? "<button class='btn-train' data-choose-start='" + isl.id + "' " + (!free.length && !current ? "disabled" : "") + ">" + (current ? "Keep current island" : free.length ? "Start here" : "No free spots") + "</button>"
+        : "<button class='btn-train' data-picker-spot='" + (free[0]?.id || "") + "' " + (!free.length ? "disabled" : "") + ">" + (free.length ? "Choose coastal site" : "No free spots") + "</button>";
+      return "<div class='unit-card colony-picker-card'>" + islandTraitHtml(state, isl.id, true) +
+        "<div class='unit-card-top'><span class='unit-stats-line'>" + free.length + " free coastal sites</span>" + action + "</div></div>";
+    }).join("");
+    card.innerHTML = "<div class='popup-header'><div class='popup-title-wrap'><span class='popup-icon'>🏝️</span><div><h2 class='popup-title'>" +
+      (starting ? "Choose Starting Island" : "Choose an Island to Colonize") +
+      "</h2><div class='popup-subtitle'>Compare island strengths and weaknesses</div></div></div><button class='btn-close' data-close='true' aria-label='Close'>✕</button></div>" +
+      "<div class='popup-body'><p class='building-desc'>" +
+      (starting ? "Every city on an island receives that island's trait. Choose your starting island before you begin building or unlocking villages." : "Foundation requires a Colony Ship. Each island gives all of its cities the trait shown below.") +
+      "</p>" +
+      (canStart ? "<div class='colony-picker-tabs'><button class='btn-secondary' data-colony-picker='start' " + (starting ? "disabled" : "") + ">Starting island</button><button class='btn-secondary' data-colony-picker='colony' " + (!starting ? "disabled" : "") + ">Colonies</button></div>" : "") +
+      "<div class='senate-list'>" + rows + "</div></div>";
+  }
+
   function renderIslandView(state, islandId) {
     const isl = state.world?.islands?.find((i) => i.id === islandId);
     if (!isl) return;
@@ -1671,7 +1716,9 @@ export function createSenateUI(store, { onClose, showToast, onGuideQuest, onSele
         <button class="btn-close" data-close="true" aria-label="Close">✕</button>
       </div>
       <div class="popup-body">
+        ${islandTraitHtml(state, spot.islandId)}
         <p class="building-desc">Send a Colony Ship from your Harbor to found a brand-new Polis on this island and expand your empire.</p>
+        <div class="colony-picker-tabs"><button class="btn-secondary" data-colony-picker="colony">🏝️ Compare other islands</button></div>
         <div class="popup-actions">
           <button class="btn-primary" data-found-spot="${spot.id}" ${hasShip ? "" : "disabled"}>
             ${hasShip ? "👑 Found New City" : "Build a Colony Ship in Harbor first"}
@@ -1737,6 +1784,8 @@ export function createSenateUI(store, { onClose, showToast, onGuideQuest, onSele
         <button class="btn-close" data-close="true" aria-label="Close">✕</button>
       </div>
       <div class="popup-body">
+        ${islandTraitHtml(store.getState(), city.islandId)}
+        <div class="colony-picker-tabs"><button class="btn-secondary" data-colony-picker="${canChooseStartingIsland(store.getState()) ? "start" : "colony"}">🏝️ ${canChooseStartingIsland(store.getState()) ? "Choose starting island" : "Compare islands to colonize"}</button></div>
         ${(() => {
           const allCities = Object.values(store.getState().cities);
           if (allCities.length <= 1) return "";
@@ -1796,6 +1845,8 @@ export function createSenateUI(store, { onClose, showToast, onGuideQuest, onSele
       renderMarketView(city, activeMode.tab, now);
     } else if (activeMode.kind === "social") {
       renderSocialView(state, activeMode.tab);
+    } else if (activeMode.kind === "colonyPicker") {
+      renderColonyPicker(state, activeMode.mode);
     } else if (activeMode.kind === "colonySpot") {
       renderColonySpotView(state, activeMode.spotId);
     } else if (activeMode.kind === "villageSpot") {
@@ -1820,6 +1871,25 @@ export function createSenateUI(store, { onClose, showToast, onGuideQuest, onSele
   });
 
   card.addEventListener("click", (e) => {
+    const picker = e.target.closest("[data-colony-picker]");
+    if (picker) { openColonyPicker(picker.getAttribute("data-colony-picker")); return; }
+    const pickerSpot = e.target.closest("[data-picker-spot]");
+    if (pickerSpot) { openColonySpot(pickerSpot.getAttribute("data-picker-spot")); return; }
+    const start = e.target.closest("[data-choose-start]");
+    if (start) {
+      const islandId = start.getAttribute("data-choose-start");
+      const result = store.dispatch({ type: "chooseStartingIsland", islandId });
+      Promise.resolve(result).then((r) => {
+        if (r && r.ok === false) showToast?.(r.error || "Could not choose this island");
+        else {
+          const isl = store.getState().world.islands.find((i) => i.id === islandId);
+          showToast?.("Starting island: " + (isl?.name || islandId));
+          close();
+        }
+        if (activeMode) render(store.getState());
+      });
+      return;
+    }
     if (e.target.closest("[data-close]")) {
       close();
       return;
@@ -2270,6 +2340,7 @@ export function createSenateUI(store, { onClose, showToast, onGuideQuest, onSele
   });
 
   return {
+    openColonyPicker,
     openBuilding,
     openBarracks,
     openHarbor,

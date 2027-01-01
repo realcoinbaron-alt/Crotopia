@@ -80,8 +80,8 @@ test("version 14 migration removes pre-unlock progress and preserves legitimate 
     ownerAllianceId: "ai_delian", ownerAllianceName: "Delian League", stage: 5,
   });
   const m = migrate(structuredClone(old), t0 + 1000);
-  assert.equal(STATE_VERSION, 21);
-  assert.equal(m.version, 21);
+  assert.equal(STATE_VERSION, 22);
+  assert.equal(m.version, 22);
   assert.equal(m.wonders.unlocked, false);
   assertEmpty(m);
   assert.equal(getActiveCity(m).resources.wood, 260);
@@ -109,7 +109,7 @@ test("version 14 migration removes pre-unlock progress and preserves legitimate 
   try {
     const loaded = loadState(storage);
     assert.equal(loaded.wonders.unlocked, false);
-    assert.equal(JSON.parse(storage.getItem(STORAGE_KEY)).version, 21);
+    assert.equal(JSON.parse(storage.getItem(STORAGE_KEY)).version, 22);
     assertEmpty(JSON.parse(storage.getItem(STORAGE_KEY)));
   } finally {
     Date.now = original;

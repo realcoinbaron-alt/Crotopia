@@ -152,7 +152,7 @@ test("v19 and older saves migrate cleanly to v20 coastal spots and 6 inland vill
   }, now);
 
   assert.equal(old.version, STATE_VERSION);
-  assert.equal(old.version, 21);
+  assert.equal(old.version, 22);
   // Existing city migrated to a coastal spot on Delos
   const c = old.cities.city_1;
   assert.ok(c.spotId && c.spotId.startsWith("spot_delos_"), "City must migrate to a Delos coastal spot");

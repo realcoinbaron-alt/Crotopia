@@ -4,6 +4,7 @@
  */
 
 import { BUILDING_DEFS, BUILDING_ORDER } from "./data/buildings.js";
+import { getCityIslandTrait, islandMultiplier } from "./data/islands.js";
 import { landmarkLevel } from "./landmarks.js";
 import { isBoosterActive } from "./boosters.js";
 import { LANDMARK_DEFS } from "./data/landmarks.js";
@@ -66,7 +67,9 @@ export function getPopulationStats(stateOrCity, gameState = null) {
   const city = resolveCity(stateOrCity);
   const farmLvl = city.buildings.farm?.level ?? 1;
   const plowBonus = city.researched?.plow ? 80 : 0;
-  const max = 60 + farmLvl * 55 + plowBonus;
+  const islandStateTrait = gameState?.world?.islands?.find((i) => i.id === city.islandId)?.trait;
+  const popMult = islandStateTrait ? 1 + (Number(islandStateTrait.modifiers?.population) || 0) / 100 : islandMultiplier(stateOrCity, "population");
+  const max = Math.round((60 + farmLvl * 55 + plowBonus) * popMult);
   let used = 8; // Base townsfolk
   const breakdown = { townsfolk: 8, buildings: 0, units: 0, queued: 0, landmarks: 0, away: 0 };
 
@@ -122,18 +125,32 @@ export function getProductionRates(stateOrCity, now = Date.now()) {
   const baseStone = 5 + senateLvl * 2;
   const baseSilver = 4 + senateLvl * 2;
 
-  const woodPerMin =
+  const island = getCityIslandTrait(stateOrCity);
+  const islandPct = (key) => Number(island?.modifiers?.[key]) || 0;
+  const woodBeforeIsland =
     (baseWood + (timberLvl > 0 ? 18 * Math.pow(timberLvl, 1.65) : 0)) * templeMult * (city.researched?.irrigation ? 1.08 : 1);
-  const stonePerMin =
+  const stoneBeforeIsland =
     (baseStone + (quarryLvl > 0 ? 16 * Math.pow(quarryLvl, 1.65) : 0)) * templeMult * (city.researched?.irrigation ? 1.08 : 1);
+  const woodPerMin = woodBeforeIsland * (1 + islandPct("wood") / 100);
+  const stonePerMin = stoneBeforeIsland * (1 + islandPct("stone") / 100);
   const treasuryMult = 1 + landmarkLevel(city, "treasury") * LANDMARK_DEFS.treasury.effects.silverPerLevel;
-  const silverPerMin =
+  const silverBeforeIsland =
     (baseSilver +
       (harborLvl > 0 ? 15 * Math.pow(harborLvl, 1.55) : 0) +
       3 * Math.pow(quarryLvl, 1.35)) *
     templeMult *
     treasuryMult *
     (city.researched?.coinage ? 1.1 : 1);
+  const silverPerMin = silverBeforeIsland * (1 + islandPct("silver") / 100);
+  const breakdown = {};
+  for (const [key, before] of Object.entries({ wood: woodBeforeIsland, stone: stoneBeforeIsland, silver: silverBeforeIsland })) {
+    breakdown[key] = {
+      beforeIsland: before,
+      islandPct: islandPct(key),
+      islandDelta: before * islandPct(key) / 100,
+      total: before * (1 + islandPct(key) / 100),
+    };
+  }
 
   return {
     perMin: {
@@ -147,6 +164,8 @@ export function getProductionRates(stateOrCity, now = Date.now()) {
       silver: silverPerMin / 60,
     },
     templeBonusPct: templeLvl * TEMPLE_BONUS_PER_LEVEL * 100,
+    island,
+    breakdown,
   };
 }
 
@@ -258,7 +277,7 @@ export function getFavorRatePerMin(stateOrCity, now = Date.now()) {
   if (templeLvl <= 0) return 0;
   const oracleMult = 1 + landmarkLevel(city, "oracle") * LANDMARK_DEFS.oracle.effects.favorPerLevel;
   const favorBoostMult = isBoosterActive(city, "favor_boost", now) ? 1.4 : 1;
-  return Math.round(8 * Math.sqrt(templeLvl) * oracleMult * (city.researched?.mysteries ? 1.1 : 1) * favorBoostMult * 10) / 10;
+  return Math.round(8 * Math.sqrt(templeLvl) * oracleMult * (city.researched?.mysteries ? 1.1 : 1) * favorBoostMult * islandMultiplier(stateOrCity, "favor") * 10) / 10;
 }
 
 export function applyProduction(city, dtSec, now = Date.now()) {

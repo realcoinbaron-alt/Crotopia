@@ -15,7 +15,8 @@ import { UNIT_DEFS, createEmptyUnits } from "./data/units.js";
 import { RESEARCH_DEFS } from "./data/research.js";
 import { GOD_DEFS, MYTH_UNIT_DEFS, findSpell } from "./data/gods.js";
 import { nextRandom, randomInt } from "./rng.js";
-import { createInitialWorld, findNearestEmptySpot } from "./world.js";
+import { createInitialWorld, findNearestEmptySpot, migrateIslandLayout } from "./world.js";
+import { DEFAULT_WORLD_SEED, syncIslandTraits, islandMultiplier } from "./data/islands.js";
 import { computeTravelSec, getLandUnitCount, getTransportCapacity, resolveBattle, tickAiCities } from "./combat.js";
 import {
   applyProduction,
@@ -38,7 +39,7 @@ import { REPUTATION_FROM_KILLS } from "./data/reputation.js";
 
 export const STORAGE_KEY = "crotopia_state";
 export const LEGACY_STORAGE_KEY = "grepolis_polis_state_v1";
-export const STATE_VERSION = 21;
+export const STATE_VERSION = 22;
 export const MAX_BUILD_QUEUE = 2;
 export const MAX_RECRUIT_QUEUE = 4;
 
@@ -97,13 +98,13 @@ export function createInitialSocial(now = Date.now()) {
   };
 }
 
-export function createInitialState(now = Date.now(), seed = 133742) {
+export function createInitialState(now = Date.now(), seed = 133742, worldSeed = DEFAULT_WORLD_SEED) {
   const quests = {};
   for (const q of QUEST_DEFS) {
     quests[q.id] = { completed: false, claimed: false };
   }
 
-  const world = createInitialWorld(now);
+  const world = createInitialWorld(now, worldSeed);
   const starterSpot = world.colonySpots.find((s) => s.islandId === "isl_delos" && s.slotIndex === 0) || world.colonySpots[0];
   const primary = createCityState("city_1", "Crotopia", {
     islandId: starterSpot?.islandId || "isl_delos",
@@ -119,6 +120,7 @@ export function createInitialState(now = Date.now(), seed = 133742) {
     reputation: 0,
     unlockedVillages: {},
     takenOverVillages: {},
+    startingChoiceAvailable: true,
     training: createInitialTrainingState(),
     boosters: createInitialBoostersState(),
     stories: createInitialStoriesState(),
@@ -137,6 +139,7 @@ export function createInitialState(now = Date.now(), seed = 133742) {
     wonders: createInitialWondersState(now),
     social: createInitialSocial(now),
   };
+  syncIslandTraits(initState);
   tickStoryEvents(initState, now);
   syncBoostersToCities(initState);
   return initState;
@@ -358,6 +361,10 @@ export function migrate(raw, now = Date.now()) {
   if (!Array.isArray(data.reports)) data.reports = [];
   if (!data.stats || typeof data.stats !== "object") data.stats = { demandedCount: 0, raidedCount: 0, reportsRead: 0, spellsCast: 0, aiAttacksSent: 0 };
   if (!data.social || !data.social.alliances) data.social = createInitialSocial(now);
+  if (data.world && (oldVersion < 22 || data.world.layoutVersion !== 22)) {
+    migrateIslandLayout(data, now);
+  }
+  syncIslandTraits(data);
   migrateWonders(data, now, oldVersion);
   data.version = STATE_VERSION;
   return data;
@@ -415,6 +422,7 @@ export function tickState(state, now = Date.now(), options = {}) {
   const completedResearch = [];
   const newReports = [];
 
+  syncIslandTraits(state);
   syncBoostersToCities(state);
   tickStoryEvents(state, now);
   const monumentBonus = bestLandmarkLevel(state, "monument") * LANDMARK_DEFS.monument.effects.allianceProductionPerLevel + (Number(options.allianceMonumentBonus) || 0);
@@ -793,6 +801,7 @@ export function tickState(state, now = Date.now(), options = {}) {
   state.movements = remainingMovements;
 
   tickAiCities(state, now);
+  syncIslandTraits(state);
 
   const wonderEvents = options.skipWonders ? [] : tickWonders(state, now, options);
   const questUnlocked = evaluateQuests(state);
@@ -901,7 +910,7 @@ export function getVillageDelivery(state, village, preferredCity = null) {
     remote: true,
     city: best,
     distance,
-    travelSec: Math.round(REMOTE_VILLAGE_DELIVERY.baseSec + distance * REMOTE_VILLAGE_DELIVERY.secPerDistance),
+    travelSec: Math.round((REMOTE_VILLAGE_DELIVERY.baseSec + distance * REMOTE_VILLAGE_DELIVERY.secPerDistance) / islandMultiplier(best, "naval")),
   };
 }
 
@@ -927,6 +936,19 @@ function sendVillageDelivery(state, now, delivery, village, resources, purpose, 
   return mv;
 }
 
+export function canChooseStartingIsland(state) {
+  if (!state?.startingChoiceAvailable) return false;
+  const cities = Object.values(state.cities || {});
+  if (cities.length !== 1) return false;
+  const c = cities[0];
+  if (Object.values(state.unlockedVillages || {}).some(Boolean)) return false;
+  if ((state.movements || []).some((m) => !m.visualOnly)) return false;
+  if ([c.buildQueue, c.recruitQueue, c.navalQueue, c.researchQueue].some((q) => q?.length)) return false;
+  if ((state.stats?.villagesClaimed || 0) > 0) return false;
+  if (Object.values(state.quests || {}).some((q) => q.completed || q.claimed)) return false;
+  return true;
+}
+
 export function ownsCityOnIsland(state, islandId) {
   return Object.values(state.cities || {}).some((c) => c.islandId === islandId);
 }
@@ -946,6 +968,13 @@ export function canUpgradeVillage(state, village) {
 }
 
 export function applyAction(state, action, now = Date.now()) {
+  syncIslandTraits(state);
+  const result = applyActionInternal(state, action, now);
+  syncIslandTraits(state);
+  return result;
+}
+
+function applyActionInternal(state, action, now = Date.now()) {
   if (!action || !action.type) return { ok: false, error: "Invalid action" };
 
   tickState(state, now);
@@ -1414,7 +1443,7 @@ export function applyAction(state, action, now = Date.now()) {
     for (const [id, c] of Object.entries(sent)) city.units[id] -= c;
 
     // Fast home-island raid travel time (6..14s) so the player watches troops march & return
-    const travelSec = Math.max(6, Math.min(14, landmarkTravelSec(city, sent, computeTravelSec(city, v, sent, { kind: "village" }), v.islandId && v.islandId !== city.islandId)) * ((v.islandId && v.islandId !== city.islandId) && city.researched?.navigation ? 0.9 : 1));
+    const travelSec = Math.max(6, Math.min(14, landmarkTravelSec(city, sent, computeTravelSec(city, v, sent, { kind: "village" }), v.islandId && v.islandId !== city.islandId)) * ((v.islandId && v.islandId !== city.islandId) && city.researched?.navigation ? 0.9 : 1) / ((v.islandId && v.islandId !== city.islandId) ? islandMultiplier(city, "naval") : 1));
     const mv = {
       id: `mv_vraid_${now}_${randomInt(state, 100, 999)}`,
       kind: "villageRaid",
@@ -2027,21 +2056,51 @@ export function applyAction(state, action, now = Date.now()) {
     return holdFestival(state, city, now, controlsVillage);
   }
 
+  if (action.type === "chooseStartingIsland") {
+    if (!canChooseStartingIsland(state)) {
+      return { ok: false, error: "Your starting island can only be changed once, before you begin building or unlocking villages." };
+    }
+    const isl = state.world.islands.find((i) => i.id === action.islandId);
+    if (!isl) return { ok: false, error: "Unknown island" };
+    const starting = Object.values(state.cities)[0];
+    const previousSpotId = starting.spotId;
+    if (starting.islandId !== isl.id) {
+      const available = state.world.colonySpots.filter((s) => s.islandId === isl.id && !s.claimedBy);
+      const spot = action.spotId ? available.find((s) => s.id === action.spotId) : available[0];
+      if (!spot) return { ok: false, error: "No free coastal city spot on this island" };
+      const previous = state.world.colonySpots.find((s) => s.id === previousSpotId);
+      if (previous) previous.claimedBy = null;
+      spot.claimedBy = "self";
+      starting.islandId = isl.id;
+      starting.spotId = spot.id;
+      starting.x = spot.x;
+      starting.z = spot.z;
+      delete starting.islandTrait;
+    }
+    state.startingChoiceAvailable = false;
+    syncIslandTraits(state);
+    return { ok: true, islandId: isl.id, previousSpotId, spotId: starting.spotId, city: starting };
+  }
+
   if (action.type === "respawn") {
     const curCity = getActiveCity(state);
     const curIsland = curCity?.islandId;
     const islands = state.world?.islands || [];
-    const others = islands.filter((isl) => isl.id !== curIsland);
+    const selected = action.islandId ? islands.find((isl) => isl.id === action.islandId) : null;
+    if (action.islandId && !selected) return { ok: false, error: "Unknown island" };
+    const others = selected ? [selected] : islands.filter((isl) => isl.id !== curIsland);
     const pick = others.length ? others[randomInt(state, 0, others.length - 1)] : islands[0];
     if (!pick) return { ok: false, error: "No islands available for respawn" };
     const newId = "city_respawn_" + (now % 100000);
     const newName = action.name || (curCity?.name || "New Crotopia");
-    const angle = (nextRandom(state) || 0.3) * Math.PI * 2;
+    const respawnSpot = state.world.colonySpots.find((s) => s.islandId === pick.id && !s.claimedBy);
+    if (!respawnSpot) return { ok: false, error: "No free coastal city spot on this island" };
+    for (const s of state.world.colonySpots) if (s.claimedBy === "self") s.claimedBy = null;
+    respawnSpot.claimedBy = "self";
     const fresh = createCityState(newId, newName, {
-      islandId: pick.id,
-      x: Math.round((pick.x + Math.cos(angle) * 2.5) * 10) / 10,
-      z: Math.round((pick.z + Math.sin(angle) * 2.5) * 10) / 10,
+      islandId: pick.id, x: respawnSpot.x, z: respawnSpot.z,
     });
+    fresh.spotId = respawnSpot.id;
     state.cities = { [newId]: fresh };
     state.activeCityId = newId;
     state.movements = [];

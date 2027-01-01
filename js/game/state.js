@@ -11,7 +11,7 @@ import { LANDMARK_DEFS } from "./data/landmarks.js";
 import { UNIT_DEFS, createEmptyUnits } from "./data/units.js";
 import { RESEARCH_DEFS } from "./data/research.js";
 import { GOD_DEFS, MYTH_UNIT_DEFS, findSpell } from "./data/gods.js";
-import { randomInt } from "./rng.js";
+import { nextRandom, randomInt } from "./rng.js";
 import { createInitialWorld } from "./world.js";
 import { computeTravelSec, getLandUnitCount, getTransportCapacity, resolveBattle, tickAiCities } from "./combat.js";
 import {
@@ -1634,6 +1634,27 @@ export function applyAction(state, action, now = Date.now()) {
   }
   if (action.type === "holdFestival") {
     return holdFestival(state, city, now, controlsVillage);
+  }
+
+  if (action.type === "respawn") {
+    const curCity = getActiveCity(state);
+    const curIsland = curCity?.islandId;
+    const islands = state.world?.islands || [];
+    const others = islands.filter((isl) => isl.id !== curIsland);
+    const pick = others.length ? others[randomInt(state, 0, others.length - 1)] : islands[0];
+    if (!pick) return { ok: false, error: "No islands available for respawn" };
+    const newId = "city_respawn_" + (now % 100000);
+    const newName = action.name || (curCity?.name || "New Crotopia");
+    const angle = (nextRandom(state) || 0.3) * Math.PI * 2;
+    const fresh = createCityState(newId, newName, {
+      islandId: pick.id,
+      x: Math.round((pick.x + Math.cos(angle) * 2.5) * 10) / 10,
+      z: Math.round((pick.z + Math.sin(angle) * 2.5) * 10) / 10,
+    });
+    state.cities = { [newId]: fresh };
+    state.activeCityId = newId;
+    state.movements = [];
+    return { ok: true, city: fresh, islandId: pick.id };
   }
 
   if (action.type === "reset") {

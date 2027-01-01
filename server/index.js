@@ -36,7 +36,8 @@ function hashStr(str) {
 let db = {
   players: {},       // playerName -> full pure game state
   pvpMovements: [],  // [{ id, kind: 'pvpAttack'|'pvpSupport', fromPlayer, fromCityId, fromName, toPlayer, toCityId, toName, isSea, units, departedAt, arrivesAt, returning, returnsAt, loot }]
-  pvpSupport: [],    // [{ id, fromPlayer, fromCityId, toPlayer, toCityId, units, stationedAt }]
+  pvpSupport: [],
+  pvpSieges: [],    // [{ id, fromPlayer, fromCityId, toPlayer, toCityId, units, stationedAt }]
   alliances: {
     al_delian: { id: "al_delian", name: "Delian League", tag: "DEL", members: ["Pericles (AI)"], points: 1400 },
     al_spartan: { id: "al_spartan", name: "Spartan Hegemony", tag: "SPA", members: ["Leonidas (AI)"], points: 1010 },
@@ -278,6 +279,7 @@ function syncSharedIntoPlayerState(pName) {
   for (const [cid, info] of Object.entries(pubCities)) {
     if (info.owner !== pName) rivals[cid] = info;
   }
+  st.world.activeSieges = (db.pvpSieges || []).map((sg) => ({ ...sg }));
   st.world.playerCities = rivals;
   st.world.rankings = rankings;
   st.social.alliances = db.alliances;
@@ -333,6 +335,40 @@ function findPlayerCityById(cityId) {
  */
 function tickPvpMovements(now) {
   let changed = false;
+  const remainingSieges = [];
+  for (const sg of db.pvpSieges || []) {
+    if (sg.finishesAt <= now) {
+      changed = true;
+      const attState = db.players[sg.attackerPlayer];
+      const defEntry = findPlayerCityById(sg.defenderCityId);
+      if (attState && defEntry && defEntry.playerName === sg.defenderPlayer) {
+        if (Object.keys(defEntry.state.cities).length <= 1) {
+          const home = attState.cities[sg.attackerCityId] || Object.values(attState.cities)[0];
+          if (home) {
+            for (const [u, c] of Object.entries(sg.units || {})) home.units[u] = (home.units[u] || 0) + c;
+          }
+          attState.reports.unshift({ id: "rep_conq_last_" + now, at: now, read: false, attackerName: sg.attackerName, defenderName: sg.defenderName, attackerWon: false, luckPct: 0, wallDamaged: 0, loot: { wood: 0, stone: 0, silver: 0 }, note: "Conquest aborted: cannot conquer a player's last city." });
+        } else {
+          const cityObj = defEntry.state.cities[sg.defenderCityId];
+          delete defEntry.state.cities[sg.defenderCityId];
+          if (defEntry.state.activeCityId === sg.defenderCityId) {
+            defEntry.state.activeCityId = Object.keys(defEntry.state.cities)[0];
+          }
+          cityObj.units = { ...sg.units };
+          delete cityObj.units.colony_ship;
+          if (cityObj.buildings?.wall && cityObj.buildings.wall.level > 0) cityObj.buildings.wall.level -= 1;
+          attState.cities[cityObj.id] = cityObj;
+          const rep = { id: "rep_conq_win_" + now, at: now, read: false, attackerName: sg.attackerName + " (" + sg.attackerPlayer + ")", defenderName: sg.defenderName + " (" + sg.defenderPlayer + ")", attackerWon: true, luckPct: 0, wallDamaged: 1, loot: { wood: 0, stone: 0, silver: 0 }, note: sg.attackerPlayer + " conquered " + sg.defenderName + "!" };
+          attState.reports.unshift(rep);
+          defEntry.state.reports.unshift({ ...rep });
+          db.chat.push({ from: "Herald", text: sg.attackerPlayer + " conquered " + sg.defenderName + " from " + sg.defenderPlayer + "!", at: now });
+        }
+      }
+    } else {
+      remainingSieges.push(sg);
+    }
+  }
+  db.pvpSieges = remainingSieges;
   const remaining = [];
   for (const mv of db.pvpMovements) {
     if (!mv.returning && mv.arrivesAt <= now) {
@@ -345,6 +381,52 @@ function tickPvpMovements(now) {
         if (!rep.success) {
           defEntry.state.reports.unshift({ id: rep.id + "_alert", type: "spy", isSpyReport: true, alert: true, success: false, at: now, timestamp: now, attackerName: `${mv.fromName} (${mv.fromPlayer})`, defenderName: mv.toName, spent: 0, defenderCaveSilver: rep.defenderCaveSilver, chance: rep.chance, attackerWon: true, note: "A foreign spy was caught in your city." });
         }
+        continue;
+      }
+      if (mv.kind === "pvpConquest" && attEntry && defEntry) {
+        if (Object.keys(defEntry.state.cities).length <= 1) {
+          attEntry.state.reports.unshift({ id: "rep_conq_blk_" + now, at: now, read: false, attackerName: mv.fromName, defenderName: mv.toName, attackerWon: false, luckPct: 0, wallDamaged: 0, loot: { wood: 0, stone: 0, silver: 0 }, note: "Cannot conquer a player's last city. Fleet returned." });
+          for (const [u, c] of Object.entries(mv.units || {})) attEntry.city.units[u] = (attEntry.city.units[u] || 0) + c;
+          continue;
+        }
+        const supEntries = db.pvpSupport.filter((x) => x.toCityId === defEntry.city.id);
+        const combinedDefUnits = { ...defEntry.city.units };
+        for (const x of supEntries) {
+          for (const [u, c] of Object.entries(x.units || {})) combinedDefUnits[u] = (combinedDefUnits[u] || 0) + c;
+        }
+        const defenderProxy = { ...defEntry.city, units: combinedDefUnits };
+        const rep = resolveBattle(attEntry.state, {
+          attackerName: mv.fromName + " (" + mv.fromPlayer + ")",
+          attackerCity: attEntry.city,
+          attackerUnits: mv.units,
+          defender: defenderProxy,
+          defenderName: mv.toName + " (" + mv.toPlayer + ")",
+          isSea: mv.isSea,
+          now,
+          defenderMods: landmarkDefenseMods(defEntry.city),
+        });
+        defEntry.city.units = defenderProxy.units;
+        defEntry.city.resources = defenderProxy.resources;
+        awardBattleReputation(rep, attEntry.state, defEntry.state);
+        if (rep.attackerWon && !rep.navalBlocked && (rep.survivors?.colony_ship || 0) >= 1) {
+          db.pvpSupport = db.pvpSupport.filter((x) => x.toCityId !== defEntry.city.id);
+          const siegeSec = Math.max(1, Number(mv.siegeDurationSec) || 7200);
+          db.pvpSieges.push({
+            id: "siege_" + now + "_" + Math.floor(Math.random() * 999),
+            attackerPlayer: mv.fromPlayer,
+            attackerCityId: mv.fromCityId,
+            attackerName: mv.fromName,
+            defenderPlayer: mv.toPlayer,
+            defenderCityId: mv.toCityId,
+            defenderName: mv.toName,
+            units: { ...rep.survivors },
+            startedAt: now,
+            finishesAt: now + siegeSec * 1000,
+          });
+          rep.note = "Siege begun on " + mv.toName + "! Holds for " + Math.round(siegeSec / 60) + " min unless broken.";
+        }
+        attEntry.state.reports.unshift(rep);
+        defEntry.state.reports.unshift({ ...rep });
         continue;
       }
       if (mv.kind === "pvpSupport" && defEntry) {
@@ -477,6 +559,96 @@ function handlePlayerAction(pName, action, now) {
       broadcastAllSnapshots();
       return { ok: true, travelSec };
     }
+  }
+
+  if (action.type === "conquerCity") {
+    const pvpTarget = findPlayerCityById(action.targetId);
+    if (pvpTarget && pvpTarget.playerName !== pName) {
+      if (Object.keys(pvpTarget.state.cities).length <= 1) {
+        return { ok: false, lastCity: true, error: "Cannot conquer a player's last city — they must hold at least 2 cities." };
+      }
+      if (!city.researched?.conquest) return { ok: false, error: "Research Conquest in the Academy first" };
+      if ((city.units.colony_ship || 0) < 1) return { ok: false, error: "Requires 1 Colony Ship" };
+      if ((db.pvpSieges || []).some((sg) => sg.defenderCityId === pvpTarget.city.id)) {
+        return { ok: false, error: "City is already under siege" };
+      }
+      const sent = { colony_ship: 1 };
+      for (const [u, rawC] of Object.entries(action.units || {})) {
+        const c = Math.floor(Number(rawC) || 0);
+        if (c > 0 && u !== "colony_ship") {
+          if ((city.units[u] || 0) < c) return { ok: false, error: "Not enough " + (UNIT_DEFS[u]?.name || u) };
+          sent[u] = c;
+        }
+      }
+      const isSea = city.islandId !== pvpTarget.city.islandId;
+      if (isSea && getLandUnitCount(sent) > getTransportCapacity(sent)) {
+        return { ok: false, error: "Not enough Transport Boats for sea crossing" };
+      }
+      for (const [u, c] of Object.entries(sent)) city.units[u] -= c;
+      const travelSec = Math.min(action.fastTestSec || 99999, landmarkTravelSec(city, sent, computeTravelSec(city, pvpTarget.city, sent), isSea));
+      const siegeDurationSec = Math.max(1, Number(action.fastSiegeSec) || 7200);
+      const mv = {
+        id: "pmv_conq_" + now + "_" + Math.floor(Math.random() * 999),
+        kind: "pvpConquest",
+        fromPlayer: pName,
+        fromCityId: city.id,
+        fromName: city.name,
+        toPlayer: pvpTarget.playerName,
+        toCityId: pvpTarget.city.id,
+        toName: pvpTarget.city.name,
+        isSea,
+        units: sent,
+        siegeDurationSec,
+        departedAt: now,
+        arrivesAt: now + travelSec * 1000,
+        returning: false,
+      };
+      db.pvpMovements.push(mv);
+      saveDb();
+      broadcastAllSnapshots();
+      return { ok: true, movement: mv, travelSec, siegeDurationSec };
+    }
+  }
+
+  if (action.type === "breakSiege") {
+    const idx = (db.pvpSieges || []).findIndex((sg) => sg.id === action.siegeId || sg.defenderCityId === action.targetCityId);
+    if (idx < 0) return { ok: false, error: "No active siege found" };
+    const sg = db.pvpSieges[idx];
+    const sent = {};
+    let total = 0;
+    for (const [u, rawC] of Object.entries(action.units || {})) {
+      const c = Math.floor(Number(rawC) || 0);
+      if (c <= 0) continue;
+      if ((city.units[u] || 0) < c) return { ok: false, error: "Not enough " + (UNIT_DEFS[u]?.name || u) };
+      sent[u] = c;
+      total += c;
+    }
+    if (total <= 0) return { ok: false, error: "Select at least 1 unit to break the siege" };
+    for (const [u, c] of Object.entries(sent)) city.units[u] -= c;
+    const siegeProxy = { id: sg.id, name: "Siege on " + sg.defenderName, units: { ...sg.units }, resources: { wood: 0, stone: 0, silver: 0 }, wallLevel: 0 };
+    const rep = resolveBattle(st, {
+      attackerName: city.name + " (" + pName + ")",
+      attackerCity: city,
+      attackerUnits: sent,
+      defender: siegeProxy,
+      defenderName: "Siege of " + sg.attackerPlayer,
+      isSea: false,
+      now,
+    });
+    for (const [u, c] of Object.entries(rep.survivors || {})) city.units[u] = (city.units[u] || 0) + c;
+    const attState = db.players[sg.attackerPlayer];
+    if (rep.attackerWon) {
+      db.pvpSieges.splice(idx, 1);
+      rep.note = pName + " broke the siege on " + sg.defenderName + "!";
+    } else {
+      sg.units = siegeProxy.units;
+      rep.note = "Failed to break the siege on " + sg.defenderName + ".";
+    }
+    st.reports.unshift(rep);
+    if (attState) attState.reports.unshift({ ...rep });
+    saveDb();
+    broadcastAllSnapshots();
+    return { ok: true, broken: rep.attackerWon, report: rep };
   }
 
   if (action.type === "sendAttack" || action.type === "sendSupport") {
@@ -641,6 +813,16 @@ attachWebSocket(server, (client) => {
       return;
     }
 
+    if (msg.type === "debugGrant" && process.env.CROTOPIA_TEST === "1" && boundName && db.players[boundName]) {
+      const st = db.players[boundName];
+      const city = getActiveCity(st);
+      if (msg.units) Object.assign(city.units, msg.units);
+      if (msg.researched) Object.assign(city.researched, msg.researched);
+      if (msg.resources) Object.assign(city.resources, msg.resources);
+      saveDb();
+      broadcastAllSnapshots();
+      return;
+    }
     if (msg.type === "tickNow") {
       // Used by tests to verify deterministic timestamp resolution without waiting minutes
       const targetNow = Number(msg.now) || now;

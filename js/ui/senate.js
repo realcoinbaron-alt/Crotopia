@@ -1221,7 +1221,7 @@ export function createSenateUI(store, { onClose, showToast, onGuideQuest, onSele
         <div id="ai-city-actions" class="popup-actions">
           <button class="btn-primary" data-attack-all="${ai.id}">⚔️ Attack</button>
           <button class="btn-secondary" data-support-target="${ai.id}">🛡️ Support</button>
-          ${isHuman ? `<button class="btn-secondary" data-pvp-trade="${ai.id}">⚖️ Send 50 Wood</button>` : `<button class="btn-secondary" data-conquer-ai="${ai.id}">👑 Conquer</button>`}
+          ${isHuman ? `<button class="btn-secondary" data-pvp-trade="${ai.id}">⚖️ Send 50 Wood</button><button class="btn-secondary" data-conquer-ai="${ai.id}">👑 Conquer</button>` : `<button class="btn-secondary" data-conquer-ai="${ai.id}">👑 Conquer</button>`}
           <div class="spy-box" style="flex-basis:100%;margin-top:6px">
             <label style="font-size:12px">🕵️ Spy silver (Cave: 🪙 ${city.caveSilver || 0})</label>
             <input id="spy-silver" type="number" min="50" step="50" value="300" style="width:80px" />

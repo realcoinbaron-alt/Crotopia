@@ -10,7 +10,7 @@ test("3-client shared-world PvP multiplayer: presence, alliance, support, PvP at
   const PORT = 8093;
   const srv = spawn("node", ["server/index.js"], {
     cwd: "/workspace/grepolis-game",
-    env: { ...process.env, PORT: String(PORT), CROTOPIA_WORLD_FILE: tmpFile },
+    env: { ...process.env, CROTOPIA_TEST: "1", PORT: String(PORT), CROTOPIA_WORLD_FILE: tmpFile },
     stdio: "pipe",
   });
 
@@ -161,6 +161,66 @@ test("3-client shared-world PvP multiplayer: presence, alliance, support, PvP at
       assert.equal(fOk?.result?.ok, true, "CoinBaron founded village on vspot_delos");
       assert.ok(c2.getState().world.villages.some((v) => v.id === "v_found_vspot_delos" && v.owner === "player:CoinBaron"), "Athena sees founded village");
     }
+    // 4b. PvP Conquest: last-city protection, Colony Ship + siege, breakSiege, full conquest, and respawn
+    const athenaCityId = c2.getState().activeCityId;
+    c1.send({ type: "action", requestId: 70, action: { type: "conquerCity", targetId: athenaCityId, units: { hoplite: 5 }, fastTestSec: 1, fastSiegeSec: 10 } });
+    await new Promise((r) => setTimeout(r, 150));
+    const lastCityBlocked = c1.inbox.find((m) => m.requestId === 70);
+    assert.equal(lastCityBlocked?.result?.ok, false, "Conquering a player's last city must be refused");
+    assert.equal(lastCityBlocked?.result?.lastCity, true);
+
+    // Give Athena a 2nd city via Colony Ship founding so her 2nd city can be contested
+    c2.send({ type: "debugGrant", units: { colony_ship: 1, hoplite: 40 } });
+    c1.send({ type: "debugGrant", units: { colony_ship: 2, transport: 5, hoplite: 40 }, researched: { conquest: true } });
+    await new Promise((r) => setTimeout(r, 150));
+    c2.send({ type: "action", requestId: 71, action: { type: "foundCity", spotId: "spot_santorini", name: "Athena Outpost" } });
+    await new Promise((r) => setTimeout(r, 150));
+    simNow += 6000000;
+    c2.send({ type: "tickNow", now: simNow });
+    await new Promise((r) => setTimeout(r, 200));
+    const athenaCities = Object.keys(c2.getState().cities);
+    assert.equal(athenaCities.length, 2, "Athena now has 2 cities");
+    const outpostId = athenaCities.find((id) => id !== athenaCityId);
+
+    // CoinBaron launches conquest on Athena Outpost -> siege starts
+    c1.send({ type: "action", requestId: 72, action: { type: "conquerCity", targetId: outpostId, units: { transport: 2, hoplite: 10 }, fastTestSec: 1, fastSiegeSec: 60 } });
+    await new Promise((r) => setTimeout(r, 150));
+    assert.equal(c1.inbox.find((m) => m.requestId === 72)?.result?.ok, true, "Conquest fleet launched");
+    simNow += 5000;
+    c1.send({ type: "tickNow", now: simNow });
+    await new Promise((r) => setTimeout(r, 200));
+    assert.equal(c2.getState().world.activeSieges.length, 1, "Active siege visible on defender snapshot");
+
+    // Athena breaks the siege from her main city!
+    const siegeId = c2.getState().world.activeSieges[0].id;
+    c2.send({ type: "action", requestId: 73, action: { type: "breakSiege", siegeId, units: { hoplite: 35 } } });
+    await new Promise((r) => setTimeout(r, 200));
+    assert.equal(c2.inbox.find((m) => m.requestId === 73)?.result?.broken, true, "Defender broke the siege");
+    assert.equal(c2.getState().world.activeSieges.length, 0, "Siege cleared after breakout");
+    assert.equal(Object.keys(c2.getState().cities).length, 2, "Athena kept both cities");
+
+    // CoinBaron launches a second conquest and holds the siege to completion -> city transfers!
+    c1.send({ type: "action", requestId: 74, action: { type: "conquerCity", targetId: outpostId, units: { transport: 2, hoplite: 15 }, fastTestSec: 1, fastSiegeSec: 10 } });
+    await new Promise((r) => setTimeout(r, 150));
+    simNow += 5000;
+    c1.send({ type: "tickNow", now: simNow });
+    await new Promise((r) => setTimeout(r, 200));
+    assert.equal(c1.getState().world.activeSieges.length, 1, "Second siege active");
+    simNow += 15000;
+    c1.send({ type: "tickNow", now: simNow });
+    await new Promise((r) => setTimeout(r, 200));
+    assert.equal(c1.getState().world.activeSieges.length, 0, "Siege completed");
+    assert.ok(c1.getState().cities[outpostId], "CoinBaron now owns conquered city");
+    assert.equal(Object.keys(c2.getState().cities).length, 1, "Athena has 1 city left");
+
+    // Respawn on a new island
+    const oldIsland = c3.getState().cities[c3.getState().activeCityId].islandId;
+    c3.send({ type: "action", requestId: 75, action: { type: "respawn", name: "New Sparta II" } });
+    await new Promise((r) => setTimeout(r, 150));
+    const respRes = c3.inbox.find((m) => m.requestId === 75)?.result;
+    assert.equal(respRes?.ok, true, "Player respawned on a new island");
+    assert.notEqual(respRes?.islandId, oldIsland, "Respawn island differs from old island");
+
     // 5. Verify world JSON persisted to disk
     assert.equal(fs.existsSync(tmpFile), true, "Server persisted world JSON file");
     const persisted = JSON.parse(fs.readFileSync(tmpFile, "utf8"));

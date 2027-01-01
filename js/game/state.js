@@ -7,6 +7,8 @@ import { createInitialWondersState, donateToWonder, tickWonders, migrateWonders,
 import { BUILDING_DEFS, BUILDING_ORDER } from "./data/buildings.js";
 import { resolveSpyMission, SPY_RULES } from "./espionage.js";
 import { createInitialTrainingState, ensureTrainingState, getCurrentTrainingStage, TRAINING_OUTPOST_ID, TRAINING_STAGES } from "./training.js";
+import { createInitialBoostersState, ensureBoostersState, grantBooster, activateBooster, syncBoostersToCities, BOOSTER_DEFS } from "./boosters.js";
+import { createInitialStoriesState, ensureStoriesState, tickStoryEvents } from "./stories.js";
 import { landmarkTravelSec, landmarkDefenseMods, ensureLandmarks, tickLandmarks, startLandmark, upgradeLandmark, demolishLandmark, holdFestival, landmarkLevel, bestLandmarkLevel } from "./landmarks.js";
 import { LANDMARK_DEFS } from "./data/landmarks.js";
 import { UNIT_DEFS, createEmptyUnits } from "./data/units.js";
@@ -36,7 +38,7 @@ import { REPUTATION_FROM_KILLS } from "./data/reputation.js";
 
 export const STORAGE_KEY = "crotopia_state";
 export const LEGACY_STORAGE_KEY = "grepolis_polis_state_v1";
-export const STATE_VERSION = 18;
+export const STATE_VERSION = 19;
 export const MAX_BUILD_QUEUE = 2;
 export const MAX_RECRUIT_QUEUE = 4;
 
@@ -102,12 +104,14 @@ export function createInitialState(now = Date.now(), seed = 133742) {
   }
 
   const primary = createCityState("city_1", "Crotopia");
-  return {
+  const initState = {
     version: STATE_VERSION,
     rngSeed: seed >>> 0,
     playerName: "Archon",
     reputation: 0,
     training: createInitialTrainingState(),
+    boosters: createInitialBoostersState(),
+    stories: createInitialStoriesState(),
     activeCityId: primary.id,
     cities: {
       [primary.id]: primary,
@@ -123,6 +127,9 @@ export function createInitialState(now = Date.now(), seed = 133742) {
     wonders: createInitialWondersState(now),
     social: createInitialSocial(now),
   };
+  tickStoryEvents(initState, now);
+  syncBoostersToCities(initState);
+  return initState;
 }
 
 /**
@@ -179,6 +186,9 @@ export function migrate(raw, now = Date.now()) {
   if (typeof data.rngSeed !== "number") data.rngSeed = 133742;
   data.reputation = Math.max(0, Number(data.reputation) || 0);
   ensureTrainingState(data);
+  ensureBoostersState(data);
+  ensureStoriesState(data);
+  syncBoostersToCities(data);
 
   if (typeof data.lastTickAt !== "number") data.lastTickAt = now;
 
@@ -334,6 +344,8 @@ export function tickState(state, now = Date.now(), options = {}) {
   const completedResearch = [];
   const newReports = [];
 
+  syncBoostersToCities(state);
+  tickStoryEvents(state, now);
   const monumentBonus = bestLandmarkLevel(state, "monument") * LANDMARK_DEFS.monument.effects.allianceProductionPerLevel + (Number(options.allianceMonumentBonus) || 0);
   for (const city of Object.values(state.cities)) {
     city.monumentBonus = monumentBonus;
@@ -411,6 +423,34 @@ export function tickState(state, now = Date.now(), options = {}) {
           state.reports.unshift(rep);
           newReports.push(rep);
         }
+        continue;
+      }
+      if (mv.kind === "storyMission") {
+        const origin = state.cities[mv.fromCityId];
+        if (origin) {
+          for (const [u, c] of Object.entries(mv.units || {})) {
+            if (c > 0) origin.units[u] = (origin.units[u] || 0) + c;
+          }
+        }
+        grantBooster(state, mv.rewardBooster, 1);
+        const stories = ensureStoriesState(state);
+        stories.completedCount += 1;
+        stories.events = stories.events.filter((e) => e.id !== mv.storyId);
+        const bDef = BOOSTER_DEFS[mv.rewardBooster];
+        const rep = {
+          id: "rep_story_" + now + "_" + randomInt(state, 100, 999),
+          at: now,
+          read: false,
+          attackerName: mv.fromName,
+          defenderName: mv.toName,
+          attackerWon: true,
+          luckPct: 0,
+          wallDamaged: 0,
+          loot: { wood: 0, stone: 0, silver: 0 },
+          note: "Story quest complete! Earned " + (bDef ? bDef.icon + " " + bDef.name : mv.rewardBooster) + ".",
+        };
+        state.reports.unshift(rep);
+        newReports.push(rep);
         continue;
       }
       if (mv.kind === "training") {
@@ -1400,6 +1440,86 @@ export function applyAction(state, action, now = Date.now()) {
       durationSec: 5,
     });
     return { ok: true, give, receive, amount, received };
+  }
+
+  if (action.type === "activateBooster") {
+    return activateBooster(state, action.boosterId, now);
+  }
+
+  if (action.type === "declineStoryEvent") {
+    const stories = ensureStoriesState(state);
+    const before = stories.events.length;
+    stories.events = stories.events.filter((e) => e.id !== action.eventId || e.status === "in_progress");
+    return before !== stories.events.length ? { ok: true } : { ok: false, error: "Story event not found" };
+  }
+
+  if (action.type === "acceptStoryEvent") {
+    const stories = ensureStoriesState(state);
+    const ev = stories.events.find((e) => e.id === action.eventId && e.status === "offered");
+    if (!ev) return { ok: false, error: "Story event no longer available" };
+    const opt = ev.options.find((o) => o.id === action.optionId) || ev.options[0];
+    if (!opt) return { ok: false, error: "Unknown option" };
+
+    if (opt.kind === "resource") {
+      const res = opt.resource;
+      if ((city.resources[res] || 0) < opt.resourceAmount) {
+        return { ok: false, error: "Not enough " + res + " (need " + opt.resourceAmount + ")" };
+      }
+      city.resources[res] -= opt.resourceAmount;
+      grantBooster(state, opt.rewardBooster, 1);
+      stories.completedCount += 1;
+      stories.events = stories.events.filter((e) => e.id !== ev.id);
+      return { ok: true, immediate: true, rewardBooster: opt.rewardBooster };
+    }
+
+    if (opt.kind === "riddle") {
+      grantBooster(state, opt.rewardBooster, 1);
+      stories.completedCount += 1;
+      stories.events = stories.events.filter((e) => e.id !== ev.id);
+      return { ok: true, immediate: true, rewardBooster: opt.rewardBooster };
+    }
+
+    // Troop mission: pick troops from city, deduct them, create timestamped map movement
+    let need = opt.troopsRequired || 2;
+    const sent = {};
+    const landIds = ["swordsman", "hoplite", "archer", "slinger", "horseman", "chariot"];
+    let totalAvail = 0;
+    for (const id of landIds) totalAvail += Math.floor(Number(city.units[id]) || 0);
+    if (totalAvail < need) {
+      return { ok: false, error: "Need " + need + " land troops in your city (have " + totalAvail + ")" };
+    }
+    for (const id of landIds) {
+      if (need <= 0) break;
+      const have = Math.floor(Number(city.units[id]) || 0);
+      if (have > 0) {
+        const take = Math.min(have, need);
+        sent[id] = take;
+        city.units[id] -= take;
+        need -= take;
+      }
+    }
+    const durSec = Math.min(action.fastTestSec || 99999, Math.max(5, opt.durationSec || 600));
+    ev.status = "in_progress";
+    ev.finishesAt = now + durSec * 1000;
+    const mv = {
+      id: "mv_story_" + now + "_" + randomInt(state, 100, 999),
+      kind: "storyMission",
+      storyId: ev.id,
+      rewardBooster: opt.rewardBooster,
+      fromCityId: city.id,
+      fromName: city.name,
+      targetId: ev.islandId,
+      toName: ev.title,
+      x: ev.x,
+      z: ev.z,
+      isSea: city.islandId !== ev.islandId,
+      units: sent,
+      departedAt: now,
+      arrivesAt: now + durSec * 1000,
+      returning: false,
+    };
+    state.movements.push(mv);
+    return { ok: true, movement: mv, durationSec: durSec, rewardBooster: opt.rewardBooster };
   }
 
   if (action.type === "attackTraining") {

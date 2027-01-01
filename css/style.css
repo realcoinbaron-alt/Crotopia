@@ -1199,3 +1199,282 @@ html, body {
 .train-unit-name { font-weight: bold; font-size: 12px; }
 .train-unit-meta { font-size: 10px; color: #5a4326; }
 .train-qty { width: 54px; padding: 4px; border-radius: 6px; border: 1px solid #b5914b; text-align: center; font-weight: bold; }
+
+/* ===== Story Events & Boosters HUD ===== */
+#quest-widget {
+  top: 102px !important;
+}
+.booster-hud-bar {
+  position: fixed;
+  top: 62px;
+  left: 10px;
+  right: 64px;
+  z-index: 25;
+  display: flex;
+  flex-wrap: nowrap;
+  overflow-x: auto;
+  scrollbar-width: none;
+  gap: 6px;
+  pointer-events: auto;
+}
+.booster-hud-bar::-webkit-scrollbar { display: none; }
+.hud-pill {
+  white-space: nowrap;
+  flex-shrink: 0;
+  pointer-events: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 5px 10px;
+  border-radius: 999px;
+  border: 1px solid rgba(246, 212, 134, 0.45);
+  background: rgba(20, 26, 38, 0.88);
+  color: #f6efe0;
+  font-size: 12px;
+  font-weight: 600;
+  backdrop-filter: blur(6px);
+  box-shadow: 0 3px 10px rgba(0,0,0,0.35);
+  cursor: pointer;
+}
+.hud-pill.story-pill {
+  border-color: rgba(245, 185, 66, 0.85);
+  background: linear-gradient(135deg, rgba(64, 42, 18, 0.94), rgba(34, 24, 16, 0.94));
+}
+.hud-pill.booster-active-pill {
+  border-color: rgba(74, 222, 128, 0.8);
+  background: linear-gradient(135deg, rgba(16, 56, 38, 0.94), rgba(14, 34, 30, 0.94));
+  color: #dcfce7;
+}
+.hud-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 17px;
+  height: 17px;
+  padding: 0 5px;
+  border-radius: 999px;
+  background: #f59e0b;
+  color: #1a1207;
+  font-size: 11px;
+  font-weight: 800;
+}
+#story-modal {
+  position: fixed;
+  inset: 0;
+  z-index: 120;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(7, 12, 22, 0.72);
+  backdrop-filter: blur(4px);
+}
+#story-modal.hidden { display: none; }
+.story-sheet {
+  max-width: 420px;
+  width: calc(100vw - 24px);
+  max-height: 82vh;
+  display: flex;
+  flex-direction: column;
+  background: #141c2c;
+  border: 1px solid rgba(245, 200, 110, 0.5);
+  border-radius: 18px;
+  overflow: hidden;
+  box-shadow: 0 20px 50px rgba(0, 0, 0, 0.6);
+  color: #f6efe0;
+}
+#story-modal .modal-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 14px 16px;
+  background: linear-gradient(180deg, rgba(28, 39, 61, 0.98), rgba(20, 28, 44, 0.98));
+  border-bottom: 1px solid rgba(245, 200, 110, 0.25);
+}
+#story-modal .modal-subtitle {
+  font-size: 11px;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: #f5c86e;
+  font-weight: 700;
+}
+#story-modal .modal-title {
+  margin: 2px 0 0;
+  font-size: 18px;
+  color: #fff8e7;
+}
+#story-modal .modal-close {
+  width: 32px;
+  height: 32px;
+  border-radius: 50%;
+  border: 1px solid rgba(255,255,255,0.2);
+  background: rgba(255,255,255,0.08);
+  color: #fff;
+  font-size: 15px;
+  cursor: pointer;
+}
+.story-body-scroll {
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 12px;
+}
+.story-card {
+  background: linear-gradient(180deg, rgba(35, 30, 24, 0.96), rgba(21, 24, 33, 0.96));
+  border: 1px solid rgba(245, 200, 110, 0.45);
+  border-radius: 14px;
+  padding: 14px;
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.35);
+}
+.story-banner {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-bottom: 10px;
+}
+.story-icon {
+  width: 48px;
+  height: 48px;
+  border-radius: 12px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 26px;
+  background: radial-gradient(circle at 30% 30%, rgba(245, 190, 90, 0.35), rgba(30, 24, 18, 0.9));
+  border: 1px solid rgba(245, 190, 90, 0.5);
+  flex-shrink: 0;
+}
+.story-island-tag {
+  font-size: 11px;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: #f5c86e;
+  font-weight: 700;
+}
+.story-title {
+  margin: 2px 0 0;
+  font-size: 17px;
+  color: #fff8e7;
+}
+.story-body {
+  margin: 0 0 12px;
+  font-size: 13.5px;
+  line-height: 1.48;
+  color: #e4dcc8;
+}
+.story-options {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.story-opt-btn {
+  text-align: left;
+  padding: 10px 12px;
+  border-radius: 10px;
+  border: 1px solid rgba(245, 200, 110, 0.4);
+  background: rgba(255, 255, 255, 0.05);
+  color: #fff;
+  cursor: pointer;
+}
+.story-opt-btn:active {
+  background: rgba(245, 200, 110, 0.16);
+}
+.story-opt-title {
+  font-size: 13.5px;
+  font-weight: 700;
+  color: #fef3c7;
+}
+.story-opt-meta {
+  font-size: 12px;
+  color: #cbd5e1;
+  margin-top: 2px;
+}
+.story-opt-reward {
+  font-size: 12px;
+  color: #86efac;
+  font-weight: 600;
+  margin-top: 4px;
+}
+.story-decline-btn {
+  align-self: flex-end;
+  background: transparent;
+  border: none;
+  color: #94a3b8;
+  font-size: 12px;
+  padding: 4px 6px;
+  cursor: pointer;
+}
+.story-in-progress {
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: rgba(59, 130, 246, 0.18);
+  border: 1px solid rgba(96, 165, 250, 0.45);
+  color: #dbeafe;
+  font-size: 13px;
+}
+.booster-section-title {
+  font-size: 12px;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: #f5c86e;
+  font-weight: 700;
+  margin-top: 4px;
+}
+.booster-active-list, .booster-inv-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.booster-active-card, .booster-inv-card {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: rgba(255, 255, 255, 0.05);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+}
+.booster-active-card {
+  background: rgba(22, 101, 52, 0.25);
+  border-color: rgba(74, 222, 128, 0.5);
+}
+.booster-inv-card.has-stock {
+  border-color: rgba(245, 200, 110, 0.45);
+}
+.booster-emoji {
+  font-size: 24px;
+  width: 34px;
+  text-align: center;
+  flex-shrink: 0;
+}
+.booster-info {
+  flex: 1;
+  min-width: 0;
+}
+.booster-name {
+  font-size: 13.5px;
+  font-weight: 700;
+  color: #fff8e7;
+}
+.booster-qty {
+  color: #f5c86e;
+  font-weight: 800;
+}
+.booster-desc {
+  font-size: 11.5px;
+  color: #cbd5e1;
+}
+.booster-timer {
+  font-size: 13px;
+  font-weight: 800;
+  color: #86efac;
+  white-space: nowrap;
+}
+.booster-empty-note, .story-empty {
+  font-size: 13px;
+  color: #cbd5e1;
+  padding: 10px;
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.04);
+}

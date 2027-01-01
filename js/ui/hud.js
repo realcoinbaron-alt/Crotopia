@@ -9,6 +9,8 @@ import {
 } from "../game/production.js";
 import { getActiveQuest } from "../game/quests.js";
 import { getActiveCity } from "../game/state.js";
+import { getActiveBoosters, getBoosterInventory } from "../game/boosters.js";
+import { getActiveStoryEvents } from "../game/stories.js";
 
 function formatTimeLeft(ms) {
   const sec = Math.max(0, Math.ceil(ms / 1000));
@@ -21,7 +23,7 @@ function formatTimeLeft(ms) {
 /**
  * Manages the top resource HUD, active quest widget, build/recruit queue pill, army button, and toasts.
  */
-export function createHud(store, { onOpenSenate, onOpenBarracks, onOpenHarbor, onToggleMap, onOpenSocial, onOpenReports, onOpenRankings, onGuideQuest, onOpenQuestList, onFocusMovement } = {}) {
+export function createHud(store, { onOpenSenate, onOpenBarracks, onOpenHarbor, onToggleMap, onOpenSocial, onOpenReports, onOpenRankings, onGuideQuest, onOpenQuestList, onFocusMovement, onOpenStories, onOpenBoosters } = {}) {
   const elWood = document.getElementById("res-wood");
   const elStone = document.getElementById("res-stone");
   const elSilver = document.getElementById("res-silver");
@@ -215,8 +217,44 @@ export function createHud(store, { onOpenSenate, onOpenBarracks, onOpenHarbor, o
 
   function movementLabel(mv) {
     if (mv.returning) return "Return";
-    const names = { attack: "Attack", villageRaid: "Raid", support: "Support", villageTrade: "Trade", villageSupply: "Trade", foundCity: "Colony", conquest: "Conquest", villageClaim: "Claim", aiAttack: "Incoming" };
+    const names = { attack: "Attack", villageRaid: "Raid", support: "Support", villageTrade: "Trade", villageSupply: "Trade", foundCity: "Colony", conquest: "Conquest", villageClaim: "Claim", aiAttack: "Incoming", training: "Training", storyMission: "Story", pvpConquest: "Siege" };
     return names[mv.kind] || "March";
+  }
+
+
+  let elBoosterBar = document.getElementById("booster-hud-bar");
+  if (!elBoosterBar) {
+    elBoosterBar = document.createElement("div");
+    elBoosterBar.id = "booster-hud-bar";
+    elBoosterBar.className = "booster-hud-bar";
+    document.getElementById("game-root").appendChild(elBoosterBar);
+  }
+  elBoosterBar.addEventListener("click", (e) => {
+    const btn = e.target.closest("[data-hud-open]");
+    if (!btn) return;
+    if (btn.getAttribute("data-hud-open") === "stories") onOpenStories?.();
+    if (btn.getAttribute("data-hud-open") === "boosters") onOpenBoosters?.();
+  });
+
+  function renderBoosterBar(state, now = Date.now()) {
+    const active = getActiveBoosters(state, now);
+    const invCount = Object.values(getBoosterInventory(state)).reduce((a, b) => a + b, 0);
+    const stories = getActiveStoryEvents(state);
+    const offeredCount = stories.filter((s) => s.status === "offered").length;
+    const pills = [];
+    if (stories.length > 0) {
+      pills.push('<button class="hud-pill story-pill" data-hud-open="stories">📜 Story' + (offeredCount ? ' <span class="hud-badge">' + offeredCount + "</span>" : "") + "</button>");
+    }
+    for (const b of active) {
+      const m = Math.max(1, Math.ceil(b.remainingMs / 60000));
+      const t = m >= 60 ? Math.floor(m / 60) + "h " + (m % 60) + "m" : m + "m";
+      const shortName = b.shortName || b.name.replace(" Booster", "").replace(" Boost", "");
+      pills.push('<button class="hud-pill booster-active-pill" data-hud-open="boosters">' + b.icon + " " + shortName + " <strong>" + t + "</strong></button>");
+    }
+    if (invCount > 0 || active.length === 0) {
+      pills.push('<button class="hud-pill booster-inv-pill" data-hud-open="boosters">⚡ Boosters' + (invCount ? ' <span class="hud-badge">' + invCount + "</span>" : "") + "</button>");
+    }
+    elBoosterBar.innerHTML = pills.join("");
   }
 
   function renderMovements(state, now = Date.now()) {
@@ -260,6 +298,7 @@ export function createHud(store, { onOpenSenate, onOpenBarracks, onOpenHarbor, o
 
   function render(state, now = Date.now()) {
     renderMovements(state, now);
+    renderBoosterBar(state, now);
     const city = getActiveCity(state);
     const rates = getProductionRates(city);
     const pop = getPopulationStats(city, state);

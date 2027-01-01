@@ -13,6 +13,7 @@ import { createCameraController } from "./controls/camera.js";
 import { createHud } from "./ui/hud.js";
 import { createSenateUI } from "./ui/senate.js";
 import { createLandmarkUI } from "./ui/landmarks.js";
+import { createStoriesUI } from "./ui/stories.js";
 import { createLandmarkRenderer } from "./render/landmarks.js";
 import { incomingVisible } from "./game/landmarks.js";
 import { createNetClient } from "./net/client.js";
@@ -60,6 +61,7 @@ function boot() {
   // 4. World renderers
   const island = createIslandScene(scene);
   const landmarkRenderer = createLandmarkRenderer(scene);
+  const storiesUI = createStoriesUI(store, { showToast: (m) => hud.showToast(m) });
   const landmarkUI = createLandmarkUI(store, { showToast: (m) => hud.showToast(m) });
   const buildings = createBuildingsManager(scene, {
     onEraChange: ({ id, level, era }) => {
@@ -82,6 +84,8 @@ function boot() {
   // 5. UI (menu hidden by default; opens on building tap) & optional multiplayer net client
   let senateUI = null;
   const hud = createHud(store, {
+    onOpenStories: () => storiesUI.openStories(),
+    onOpenBoosters: () => storiesUI.openBoosters(),
     onFocusMovement: (id) => {
       const go = () => {
         worldMap.sync(store.getState());
@@ -413,6 +417,8 @@ function boot() {
 
   // Expose lightweight debug hook for automated testing / multiplayer inspection
   window.__CROTOPIA__ = {
+    openStories: () => storiesUI.openStories(),
+    openBoosters: () => storiesUI.openBoosters(),
     store,
     openBuilding: (id) => {
       buildings.setSelected(id);

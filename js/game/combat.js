@@ -5,6 +5,7 @@
  */
 
 import { UNIT_DEFS } from "./data/units.js";
+import { isBoosterActive } from "./boosters.js";
 import { nextRandom, randomInt } from "./rng.js";
 import { getDistance } from "./world.js";
 
@@ -76,7 +77,8 @@ export function resolveBattle(state, { attackerName, attackerCity, attackerUnits
   if (isSea) {
     let navAtk = 0;
     let navDef = 0;
-    const windMult = attackerCity?.activeBuffs?.fair_wind > now ? 1.15 : 1;
+    const atkBoostMult = (isBoosterActive(attackerCity, "attack_boost", now) || isBoosterActive(state, "attack_boost", now)) ? 1.2 : 1;
+    const windMult = (attackerCity?.activeBuffs?.fair_wind > now ? 1.15 : 1) * atkBoostMult;
     for (const [id, c] of Object.entries(curAtt)) {
       if (c > 0 && UNIT_DEFS[id]?.category === "naval") navAtk += UNIT_DEFS[id].attack * c * windMult * (attackerCity?.researched?.bireme_hulls ? 1.1 : 1);
     }
@@ -118,7 +120,8 @@ export function resolveBattle(state, { attackerName, attackerCity, attackerUnits
     const atkByType = { blunt: 0, sharp: 0, distance: 0 };
     const phalanxMult = attackerCity?.researched?.phalanx ? 1.1 : 1;
     const ballisticsMult = attackerCity?.researched?.slinger_tactics ? 1.1 : 1;
-    const heroicMult = attackerCity?.activeBuffs?.heroic_power > now ? 1.15 : 1;
+    const atkBoostMult = (isBoosterActive(attackerCity, "attack_boost", now) || isBoosterActive(state, "attack_boost", now)) ? 1.2 : 1;
+    const heroicMult = (attackerCity?.activeBuffs?.heroic_power > now ? 1.15 : 1) * atkBoostMult;
 
     for (const [id, c] of Object.entries(curAtt)) {
       const d = UNIT_DEFS[id];

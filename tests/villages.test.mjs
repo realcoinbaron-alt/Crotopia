@@ -6,7 +6,7 @@ import { QUEST_DEFS } from "../js/game/quests.js";
 
 test("reputation claims villages and founding scales with controlled count", () => {
   const s = createInitialState();
-  assert.equal(STATE_VERSION, 18);
+  assert.equal(STATE_VERSION, 19);
   assert.equal(s.reputation, 0);
   assert.equal(getVillageClaimCost(2), 20);
   assert.equal(getVillageClaimCost(3), 26);
@@ -57,7 +57,7 @@ test("old saves gain ownership and empty village spots", () => {
     activeCityId: fresh.activeCityId,
     world: { islands: fresh.world.islands, villages: [{ id: "v_delos_1", islandId: "isl_delos", name: "Olympos Hamlet", x: -3.6, z: -3, mood: 90, level: 1 }], colonySpots: fresh.world.colonySpots },
   }, Date.now());
-  assert.equal(old.version, 18);
+  assert.equal(old.version, 19);
   assert.equal(old.world.villages.find((v) => v.id === "v_delos_1").owner, "self");
   assert.ok(old.world.villageSpots.length >= 1);
 });

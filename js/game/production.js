@@ -5,6 +5,7 @@
 
 import { BUILDING_DEFS, BUILDING_ORDER } from "./data/buildings.js";
 import { landmarkLevel } from "./landmarks.js";
+import { isBoosterActive } from "./boosters.js";
 import { LANDMARK_DEFS } from "./data/landmarks.js";
 import { LAND_UNIT_ORDER, NAVAL_UNIT_ORDER, UNIT_DEFS } from "./data/units.js";
 import { RESEARCH_DEFS, RESEARCH_ORDER, RESEARCH_BRANCHES } from "./data/research.js";
@@ -114,7 +115,8 @@ export function getProductionRates(stateOrCity, now = Date.now()) {
 
   const happyMult = city.activeBuffs?.happiness > now ? 1.5 : 1;
   const monumentMult = 1 + (city.monumentBonus || 0);
-  const templeMult = (1 + templeLvl * TEMPLE_BONUS_PER_LEVEL) * happyMult * monumentMult;
+  const prodBoostMult = isBoosterActive(city, "production_boost", now) ? 1.3 : 1;
+  const templeMult = (1 + templeLvl * TEMPLE_BONUS_PER_LEVEL) * happyMult * monumentMult * prodBoostMult;
 
   const baseWood = 6 + senateLvl * 2;
   const baseStone = 5 + senateLvl * 2;
@@ -148,7 +150,7 @@ export function getProductionRates(stateOrCity, now = Date.now()) {
   };
 }
 
-export function getUpgradeCost(stateOrCity, buildingId, targetLevel) {
+export function getUpgradeCost(stateOrCity, buildingId, targetLevel, now = Date.now()) {
   const city = resolveCity(stateOrCity);
   const def = BUILDING_DEFS[buildingId];
   if (!def) return null;
@@ -158,7 +160,8 @@ export function getUpgradeCost(stateOrCity, buildingId, targetLevel) {
   const senateLvl = city.buildings.senate?.level ?? 1;
   const craneMult = city.researched?.crane ? 0.85 : 1;
   const archMult = city.researched?.architecture ? 0.9 : 1;
-  const speedMult = Math.max(0.35, (1 - (senateLvl - 1) * 0.015) * craneMult);
+  const buildBoostMult = isBoosterActive(city, "build_boost", now) ? 0.7 : 1;
+  const speedMult = Math.max(0.25, (1 - (senateLvl - 1) * 0.015) * craneMult * buildBoostMult);
 
   return {
     wood: Math.round(def.baseCost.wood * mult * archMult),
@@ -176,7 +179,8 @@ export function getShipTimeSec(stateOrCity, unitId, now = Date.now()) {
   const harborLvl = city.buildings.harbor?.level ?? 1;
   const swMult = city.researched?.shipwright ? 0.85 : 1;
   const oceanMult = city.activeBuffs?.call_ocean > now ? 0.6 : 1;
-  const speedMult = Math.max(0.32, (1 - Math.max(0, harborLvl - 1) * 0.015) * swMult * oceanMult);
+  const recBoostMult = isBoosterActive(city, "recruit_boost", now) ? 0.75 : 1;
+  const speedMult = Math.max(0.24, (1 - Math.max(0, harborLvl - 1) * 0.015) * swMult * oceanMult * recBoostMult);
   return Math.max(4, Math.round(def.trainTimeSec * speedMult));
 }
 
@@ -186,7 +190,8 @@ export function getRecruitTimeSec(stateOrCity, unitId, now = Date.now()) {
   if (!def) return 10;
   const barracksLvl = city.buildings.barracks?.level ?? 1;
   const growthMult = city.activeBuffs?.pop_growth > now ? 0.6 : 1;
-  const speedMult = Math.max(0.32, (1 - Math.max(0, barracksLvl - 1) * 0.015) * growthMult);
+  const recBoostMult = isBoosterActive(city, "recruit_boost", now) ? 0.75 : 1;
+  const speedMult = Math.max(0.24, (1 - Math.max(0, barracksLvl - 1) * 0.015) * growthMult * recBoostMult);
   return Math.max(2, Math.round(def.trainTimeSec * speedMult));
 }
 
@@ -246,13 +251,14 @@ export function canAfford(resources, cost) {
   );
 }
 
-export function getFavorRatePerMin(stateOrCity) {
+export function getFavorRatePerMin(stateOrCity, now = Date.now()) {
   const city = resolveCity(stateOrCity);
   if (!city.god) return 0;
   const templeLvl = city.buildings.temple?.level ?? 0;
   if (templeLvl <= 0) return 0;
   const oracleMult = 1 + landmarkLevel(city, "oracle") * LANDMARK_DEFS.oracle.effects.favorPerLevel;
-  return Math.round(8 * Math.sqrt(templeLvl) * oracleMult * (city.researched?.mysteries ? 1.1 : 1) * 10) / 10;
+  const favorBoostMult = isBoosterActive(city, "favor_boost", now) ? 1.4 : 1;
+  return Math.round(8 * Math.sqrt(templeLvl) * oracleMult * (city.researched?.mysteries ? 1.1 : 1) * favorBoostMult * 10) / 10;
 }
 
 export function applyProduction(city, dtSec, now = Date.now()) {
@@ -263,7 +269,7 @@ export function applyProduction(city, dtSec, now = Date.now()) {
   city.resources.wood = Math.min(cap, city.resources.wood + perSec.wood * dtSec);
   city.resources.stone = Math.min(cap, city.resources.stone + perSec.stone * dtSec);
   city.resources.silver = Math.min(cap, city.resources.silver + perSec.silver * dtSec);
-  const favorPerMin = getFavorRatePerMin(city);
+  const favorPerMin = getFavorRatePerMin(city, now);
   if (favorPerMin > 0) {
     city.favor = Math.min(500, (city.favor || 0) + (favorPerMin / 60) * dtSec);
   }

@@ -134,7 +134,7 @@ try {
  const initial=await evalJs(cdp,"return {distance:__CROTOPIA__.cameraCtrl.getDistance(),icons:__CROTOPIA__.roofIcons.getEntries().map(e=>({id:e.id,kind:e.kind,empty:e.empty,pixels:e.pixels}))};");
  assert.equal(initial.distance,56);
  assert.equal(initial.icons.filter(e=>e.kind==="building").length,13);
- assert.equal(initial.icons.filter(e=>e.kind==="village").length,3);
+ assert.equal(initial.icons.filter(e=>e.kind==="village").length,0);
  assert.ok(initial.icons.some(e=>e.empty));
  await shot("roof-initial.png","/tmp");
 
@@ -205,7 +205,7 @@ try {
  assert.ok(sizes[0]>=34 && sizes[0]<sizes[1] && sizes[1]<sizes[2] && sizes[2]<=52,JSON.stringify(sizes));
  console.log("Icon sizes far/default/near:",sizes.map(Math.round));
 
- await focus(initial.icons.find(e=>e.kind==="village").id,38,1);
+ await focus("senate",38,1);
  await shot("roof-village.png","/tmp");
  await focus("warehouse",38,1);
  await shot("roof-empty.png","/tmp");

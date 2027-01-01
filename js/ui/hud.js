@@ -20,7 +20,7 @@ function formatTimeLeft(ms) {
 /**
  * Manages the top resource HUD, active quest widget, build/recruit queue pill, army button, and toasts.
  */
-export function createHud(store, { onOpenSenate, onOpenBarracks, onOpenHarbor, onToggleMap, onOpenSocial, onOpenReports, onOpenRankings, onGuideQuest, onOpenQuestList } = {}) {
+export function createHud(store, { onOpenSenate, onOpenBarracks, onOpenHarbor, onToggleMap, onOpenSocial, onOpenReports, onOpenRankings, onGuideQuest, onOpenQuestList, onFocusMovement } = {}) {
   const elWood = document.getElementById("res-wood");
   const elStone = document.getElementById("res-stone");
   const elSilver = document.getElementById("res-silver");
@@ -28,6 +28,7 @@ export function createHud(store, { onOpenSenate, onOpenBarracks, onOpenHarbor, o
   const elRateStone = document.getElementById("rate-stone");
   const elRateSilver = document.getElementById("rate-silver");
   const elPop = document.getElementById("res-pop");
+  const elReputation = document.getElementById("res-reputation");
   const elStorage = document.getElementById("res-storage");
   const elQuest = document.getElementById("quest-widget");
   const elQueuePill = document.getElementById("queue-pill");
@@ -187,6 +188,52 @@ export function createHud(store, { onOpenSenate, onOpenBarracks, onOpenHarbor, o
   }
   elRankFab.addEventListener("click", () => onOpenRankings?.());
 
+  let elMoveFab = document.getElementById("movements-fab");
+  if (!elMoveFab) {
+    elMoveFab = document.createElement("button");
+    elMoveFab.id = "movements-fab";
+    elMoveFab.className = "map-fab";
+    elMoveFab.textContent = "🚩";
+    elMoveFab.setAttribute("aria-label", "Movements");
+    document.getElementById("game-root").appendChild(elMoveFab);
+  }
+  const movePanel = document.createElement("div");
+  movePanel.id = "movements-panel";
+  movePanel.className = "movements-panel hidden";
+  document.getElementById("game-root").appendChild(movePanel);
+  elMoveFab.addEventListener("click", () => {
+    movePanel.classList.toggle("hidden");
+    renderMovements(store.getState());
+  });
+  movePanel.addEventListener("click", (e) => {
+    const row = e.target.closest("[data-move-id]");
+    if (!row) return;
+    movePanel.classList.add("hidden");
+    onFocusMovement?.(row.getAttribute("data-move-id"));
+  });
+
+  function movementLabel(mv) {
+    if (mv.returning) return "Return";
+    const names = { attack: "Attack", villageRaid: "Raid", support: "Support", villageTrade: "Trade", villageSupply: "Trade", foundCity: "Colony", conquest: "Conquest", villageClaim: "Claim", aiAttack: "Incoming" };
+    return names[mv.kind] || "March";
+  }
+
+  function renderMovements(state, now = Date.now()) {
+    const list = state.movements || [];
+    elMoveFab.textContent = list.length ? `🚩 ${list.length}` : "🚩";
+    if (movePanel.classList.contains("hidden")) return;
+    if (!list.length) {
+      movePanel.innerHTML = `<div class="movements-title">Movements</div><p>No armies are marching.</p>`;
+      return;
+    }
+    movePanel.innerHTML = `<div class="movements-title">Movements</div>` + list.map((mv) => {
+      const end = mv.returning ? mv.returnsAt : mv.arrivesAt;
+      const left = Math.max(0, Math.ceil(((end || now) - now) / 1000));
+      const loot = mv.returning && mv.loot ? ` · loot ${Math.round((mv.loot.wood||0)+(mv.loot.stone||0)+(mv.loot.silver||0))}` : "";
+      return `<button class="movement-row" data-move-id="${mv.id}"><strong>${movementLabel(mv)}</strong> ${mv.toName || mv.fromName || ""} · ${left}s${loot}</button>`;
+    }).join("");
+  }
+
   elArmyFab.addEventListener("click", () => {
     onOpenBarracks?.();
   });
@@ -198,7 +245,7 @@ export function createHud(store, { onOpenSenate, onOpenBarracks, onOpenHarbor, o
   bottomHud.setAttribute("aria-label", "City navigation");
   const buttonRow = document.createElement("div");
   buttonRow.className = "bottom-hud-buttons";
-  buttonRow.append(elMapFab, elSocialFab, elRepFab, elRankFab, elArmyFab);
+  buttonRow.append(elMapFab, elSocialFab, elRepFab, elRankFab, elMoveFab, elArmyFab);
   bottomHud.append(elQueuePill, buttonRow);
   document.getElementById("game-root").appendChild(bottomHud);
 
@@ -211,6 +258,7 @@ export function createHud(store, { onOpenSenate, onOpenBarracks, onOpenHarbor, o
   updateBottomHud();
 
   function render(state, now = Date.now()) {
+    renderMovements(state, now);
     const city = getActiveCity(state);
     const rates = getProductionRates(city);
     const pop = getPopulationStats(city);
@@ -221,6 +269,7 @@ export function createHud(store, { onOpenSenate, onOpenBarracks, onOpenHarbor, o
     elWood.textContent = Math.floor(city.resources.wood).toLocaleString();
     elStone.textContent = Math.floor(city.resources.stone).toLocaleString();
     elSilver.textContent = Math.floor(city.resources.silver).toLocaleString();
+    if (elReputation) elReputation.textContent = Math.floor(Math.max(0, Number(state.reputation) || 0)).toLocaleString();
 
     elRateWood.textContent = `+${rates.perMin.wood}/m`;
     elRateStone.textContent = `+${rates.perMin.stone}/m`;

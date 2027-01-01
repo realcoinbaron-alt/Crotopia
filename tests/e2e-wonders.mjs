@@ -290,7 +290,7 @@ throw new Error("Game did not load: "+query);
   await sleep(200);
   await load("");
   const migrated=await evalJs(cdp,"const s=window.__CROTOPIA__.store.getState(); return {version:s.version,unlocked:s.wonders.unlocked,stage:s.wonders.sites.pyramid.stage};");
-  assert.deepEqual(migrated,{version:14,unlocked:false,stage:0});
+  assert.deepEqual(migrated,{version:15,unlocked:false,stage:0});
 
   const errors=cdp.events.filter(e=>e.method==="Runtime.exceptionThrown" ||
     (e.method==="Runtime.consoleAPICalled" && e.params?.type==="error") ||

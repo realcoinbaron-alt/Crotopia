@@ -1,6 +1,7 @@
 import * as THREE from "three";
 import { WONDER_DEFS, WONDER_CONFIG } from "../game/data/wonders.js";
 import { REEF_DEFS } from "../game/world.js";
+import { getRoofIconAtlas, roofIconTile } from "./roof-icons.js";
 
 const MAT = {
   marble: new THREE.MeshStandardMaterial({ color: 0xf4eee0, roughness: 0.78 }),
@@ -362,21 +363,46 @@ function createMiniCityModel(bannerMat, points = 400, wallLevel = 0) {
   return g;
 }
 
-function createMiniVillageModel() {
+function createMiniVillageModel(level = 1) {
   const g = new THREE.Group();
-  // Golden wheat patch
-  const field = new THREE.Mesh(new THREE.BoxGeometry(1.6, 0.08, 1.2), MAT.wheat);
+  const lvl = Math.max(1, Math.min(6, Math.floor(level || 1)));
+  const field = new THREE.Mesh(new THREE.BoxGeometry(1.6 + lvl * 0.12, 0.08, 1.2 + lvl * 0.08), MAT.wheat);
   field.position.set(0.35, 0.08, 0.35);
   g.add(field);
-  // 3 cozy mini huts
-  for (const [hx, hz] of [[-0.55, -0.3], [0.15, -0.55], [-0.35, 0.45]]) {
-    const body = new THREE.Mesh(new THREE.CylinderGeometry(0.24, 0.28, 0.32, 6), MAT.marble);
-    body.position.set(hx, 0.18, hz);
-    const roof = new THREE.Mesh(new THREE.ConeGeometry(0.34, 0.28, 6), MAT.village);
-    roof.position.set(hx, 0.46, hz);
+  const spots = [[-0.55, -0.3], [0.15, -0.55], [-0.35, 0.45], [0.55, 0.25], [-0.05, 0.7], [0.7, -0.35]];
+  const hutCount = Math.min(spots.length, 2 + lvl);
+  for (let i = 0; i < hutCount; i++) {
+    const [hx, hz] = spots[i];
+    const scale = 1 + (lvl - 1) * 0.06;
+    const body = new THREE.Mesh(new THREE.CylinderGeometry(0.24 * scale, 0.28 * scale, 0.32 * scale, 6), MAT.marble);
+    body.position.set(hx, 0.18 * scale, hz);
+    const roof = new THREE.Mesh(new THREE.ConeGeometry(0.34 * scale, 0.28 * scale, 6), lvl >= 4 ? MAT.terracotta : MAT.village);
+    roof.position.set(hx, 0.46 * scale, hz);
     g.add(body, roof);
   }
+  if (lvl >= 5) {
+    const hall = new THREE.Mesh(new THREE.BoxGeometry(0.7, 0.42, 0.55), MAT.marble);
+    hall.position.set(0.05, 0.24, 0.05);
+    const roof = new THREE.Mesh(new THREE.ConeGeometry(0.52, 0.34, 4), MAT.terracotta);
+    roof.position.set(0.05, 0.62, 0.05);
+    roof.rotation.y = Math.PI / 4;
+    g.add(hall, roof);
+  }
   return g;
+}
+
+function createVillageMedallion() {
+  const atlas = getRoofIconAtlas();
+  const tile = roofIconTile("village");
+  const tex = atlas.clone();
+  tex.needsUpdate = true;
+  tex.repeat.set(1 / tile.grid, 1 / tile.grid);
+  tex.offset.set(tile.col / tile.grid, 1 - (tile.row + 1) / tile.grid);
+  const mat = new THREE.SpriteMaterial({ map: tex, transparent: true, depthTest: false });
+  const sprite = new THREE.Sprite(mat);
+  sprite.scale.set(1.15, 1.15, 1);
+  sprite.renderOrder = 8;
+  return sprite;
 }
 
 function createMiniShip(bannerMat = MAT.sail) {
@@ -517,6 +543,25 @@ export function createWorldMapScene() {
   const movementsGroup = new THREE.Group();
   const ambientGroup = new THREE.Group();
   scene.add(islandsGroup, markersGroup, labelsGroup, movementsGroup, ambientGroup);
+
+  const guideGroup = new THREE.Group();
+  guideGroup.name = "worldVillageGuide";
+  guideGroup.visible = false;
+  const gold = new THREE.MeshStandardMaterial({ color: 0xf5c84c, roughness: 0.3, metalness: 0.6, emissive: 0x5a410a });
+  const arrowCone = new THREE.Mesh(new THREE.ConeGeometry(0.55, 1.2, 6), gold);
+  arrowCone.rotation.x = Math.PI;
+  arrowCone.position.y = 3.4;
+  const arrowStem = new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.18, 0.9, 6), gold);
+  arrowStem.position.y = 4.3;
+  const ring = new THREE.Mesh(
+    new THREE.RingGeometry(1.5, 2.05, 28),
+    new THREE.MeshBasicMaterial({ color: 0xf7cf52, transparent: true, opacity: 0.9, side: THREE.DoubleSide })
+  );
+  ring.rotation.x = -Math.PI / 2;
+  ring.position.y = 0.2;
+  guideGroup.add(arrowCone, arrowStem, ring);
+  scene.add(guideGroup);
+  let guideVillageId = null;
 
   const interactiveMeshes = [];
   const labelSprites = [];
@@ -694,46 +739,179 @@ export function createWorldMapScene() {
     }
   }
 
+  function movementEndpoints(state, mv) {
+    const origin = state.cities[mv.fromCityId] || state.world.aiCities?.[mv.fromAiId] || { x: 0, z: 0 };
+    const villages = state.world.villages || [];
+    const target =
+      (mv.villageId && villages.find((v) => v.id === mv.villageId)) ||
+      state.world.aiCities?.[mv.targetId] ||
+      state.world.playerCities?.[mv.targetId] ||
+      state.cities[mv.toCityId] ||
+      (state.world.colonySpots || []).find((s) => s.id === mv.spotId) ||
+      (mv.targetId && state.cities[mv.targetId]) ||
+      null;
+    return { origin, target: target || origin };
+  }
+
+  function movementColor(mv, returning) {
+    if (returning) return 0xf3d7a1;
+    if (mv.kind === "support") return 0x3b8fd4;
+    if (mv.kind === "villageTrade" || mv.kind === "villageSupply" || mv.kind === "foundCity" || mv.kind === "villageClaim") return 0xe8b942;
+    return 0xe0463a;
+  }
+
+  function movementTitle(mv) {
+    if (mv.returning) return "Return";
+    if (mv.kind === "support") return "Support";
+    if (mv.kind === "villageTrade" || mv.kind === "villageSupply") return "Trade";
+    if (mv.kind === "foundCity") return "Colony";
+    if (mv.kind === "villageClaim") return "Claim";
+    if (mv.kind === "villageRaid") return "Raid";
+    if (mv.kind === "conquest") return "Conquest";
+    return "Attack";
+  }
+
+  function makeMoveLabel(text) {
+    const canvas = document.createElement("canvas");
+    canvas.width = 320;
+    canvas.height = 72;
+    const ctx = canvas.getContext("2d");
+    ctx.fillStyle = "rgba(12, 24, 40, 0.82)";
+    ctx.beginPath();
+    ctx.roundRect(8, 8, 304, 56, 16);
+    ctx.fill();
+    ctx.fillStyle = "#fff6d8";
+    ctx.font = "bold 28px sans-serif";
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.fillText(text, 160, 38);
+    const tex = new THREE.CanvasTexture(canvas);
+    const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: tex, depthTest: false, transparent: true }));
+    sp.renderOrder = 20;
+    sp.scale.set(3.4, 0.78, 1);
+    sp.userData.isMoveLabel = true;
+    return sp;
+  }
+
+  function createArmyIcon(color) {
+    const g = new THREE.Group();
+    const mat = new THREE.MeshStandardMaterial({ color, roughness: 0.5 });
+    for (const dx of [-0.28, 0.22]) {
+      const body = new THREE.Mesh(new THREE.SphereGeometry(0.38, 8, 6), mat);
+      body.position.set(dx, 0.28, 0);
+      g.add(body);
+    }
+    const banner = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.7, 0.08), MAT.wood);
+    banner.position.set(0, 0.55, 0.1);
+    const flag = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.24, 0.04), mat);
+    flag.position.set(0.22, 0.78, 0.1);
+    g.add(banner, flag);
+    return g;
+  }
+
+  const clashEffects = [];
+  const seenMoves = new Map();
+
+  function spawnClash(x, z) {
+    const ring = new THREE.Mesh(
+      new THREE.RingGeometry(0.3, 0.55, 20),
+      new THREE.MeshBasicMaterial({ color: 0xffe08a, transparent: true, opacity: 0.95, side: THREE.DoubleSide })
+    );
+    ring.rotation.x = -Math.PI / 2;
+    ring.position.set(x, 1.3, z);
+    ring.userData.born = performance.now();
+    movementsGroup.add(ring);
+    clashEffects.push(ring);
+  }
+
   function syncMovements(state, now = Date.now()) {
     const mvs = state.movements || [];
-    const sig = mvs.map((m) => `${m.id}:${m.returning}`).join("|");
+    const sig = mvs.map((m) => `${m.id}:${m.returning ? 1 : 0}`).join("|");
+
+    const live = new Map();
+    for (const mv of mvs) live.set(mv.id, mv);
+    for (const [id, prev] of seenMoves) {
+      const cur = live.get(id);
+      if (!cur || (cur.returning && !prev.returning)) {
+        const { target } = movementEndpoints(state, prev);
+        if (!prev.visualOnly || prev.kind === "villageClaim" || prev.kind === "villageSupply") spawnClash(target.x, target.z);
+        else spawnClash(target.x, target.z);
+      }
+    }
+    seenMoves.clear();
+    for (const mv of mvs) seenMoves.set(mv.id, { ...mv });
+
     if (sig !== lastMoveSig) {
       lastMoveSig = sig;
-      while (movementsGroup.children.length > 0) movementsGroup.remove(movementsGroup.children[0]);
+      for (let i = movementsGroup.children.length - 1; i >= 0; i--) {
+        const ch = movementsGroup.children[i];
+        if (!clashEffects.includes(ch)) movementsGroup.remove(ch);
+      }
       for (const mv of mvs) {
-        const origin = state.cities[mv.fromCityId] || state.world.aiCities[mv.fromAiId] || { x: 0, z: 0 };
-        const target =
-          state.world.aiCities[mv.targetId] ||
-          state.world.playerCities?.[mv.targetId] ||
-          state.cities[mv.toCityId] ||
-          state.world.colonySpots.find((s) => s.id === mv.spotId) ||
-          { x: 0, z: 0 };
-
-        const color = mv.kind === "support" ? 0x3b8fd4 : mv.kind === "foundCity" || mv.kind === "conquest" ? 0xe8b942 : 0xe0463a;
+        const { origin, target } = movementEndpoints(state, mv);
+        const returning = Boolean(mv.returning);
+        const color = movementColor(mv, returning);
         const pts = [
-          new THREE.Vector3(origin.x, 1.1, origin.z),
-          new THREE.Vector3((origin.x + target.x) * 0.5, 2.4, (origin.z + target.z) * 0.5),
-          new THREE.Vector3(target.x, 1.1, target.z),
+          new THREE.Vector3(origin.x, 1.15, origin.z),
+          new THREE.Vector3((origin.x + target.x) * 0.5, 2.6, (origin.z + target.z) * 0.5),
+          new THREE.Vector3(target.x, 1.15, target.z),
         ];
         const curve = new THREE.QuadraticBezierCurve3(pts[0], pts[1], pts[2]);
-        const lineGeo = new THREE.BufferGeometry().setFromPoints(curve.getPoints(18));
-        const line = new THREE.Line(lineGeo, new THREE.LineBasicMaterial({ color }));
-        const ship = createMiniShip(new THREE.MeshStandardMaterial({ color }));
-        ship.userData = { mv, origin, target, curve };
-        movementsGroup.add(line, ship);
+        const line = new THREE.Group();
+        const dashMat = new THREE.MeshBasicMaterial({ color, transparent: true, opacity: returning ? 0.72 : 1, depthTest: false });
+        const samples = curve.getPoints(36);
+        for (let i = 0; i < samples.length - 1; i += 2) {
+          const a = samples[i];
+          const b = samples[i + 1];
+          const len = Math.max(0.18, a.distanceTo(b) * 0.92);
+          const dash = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.08, len), dashMat);
+          dash.position.copy(a).lerp(b, 0.5);
+          dash.lookAt(b);
+          dash.renderOrder = 4;
+          line.add(dash);
+        }
+        const icon = mv.isSea ? createMiniShip(new THREE.MeshStandardMaterial({ color })) : createArmyIcon(color);
+        const label = makeMoveLabel(movementTitle(mv));
+        icon.userData = { mv, curve, label };
+        movementsGroup.add(line, icon, label);
       }
     }
 
-    // Smoothly interpolate ships along active movement curves
     for (const obj of movementsGroup.children) {
       if (!obj.userData?.mv) continue;
-      const { mv, curve } = obj.userData;
+      const { mv, curve, label } = obj.userData;
       const start = mv.returning ? mv.arrivesAt : mv.departedAt;
       const end = mv.returning ? mv.returnsAt : mv.arrivesAt;
       let t = (now - start) / Math.max(1000, end - start);
       t = THREE.MathUtils.clamp(t, 0, 1);
       const pos = curve.getPoint(mv.returning ? 1 - t : t);
-      obj.position.set(pos.x, 0.35, pos.z);
+      obj.position.set(pos.x, mv.isSea ? 0.45 : 1.15, pos.z);
+      obj.scale.setScalar(1.6);
+      if (label) {
+        const left = Math.max(0, Math.ceil(((end || now) - now) / 1000));
+        const loot = mv.returning && mv.loot ? ` · loot ${Math.round((mv.loot.wood || 0) + (mv.loot.stone || 0) + (mv.loot.silver || 0))}` : "";
+        const text = `${movementTitle(mv)} ${left}s${loot}`;
+        if (label.userData.text !== text) {
+          label.userData.text = text;
+          const fresh = makeMoveLabel(text);
+          label.material.map = fresh.material.map;
+          label.material.needsUpdate = true;
+        }
+        label.position.set(pos.x, 3.4, pos.z);
+      }
+    }
+
+    const tnow = performance.now();
+    for (let i = clashEffects.length - 1; i >= 0; i--) {
+      const fx = clashEffects[i];
+      const age = (tnow - fx.userData.born) / 900;
+      if (age >= 1) {
+        movementsGroup.remove(fx);
+        clashEffects.splice(i, 1);
+      } else {
+        fx.scale.setScalar(1 + age * 2.4);
+        fx.material.opacity = 0.95 * (1 - age);
+      }
     }
   }
 
@@ -752,6 +930,10 @@ export function createWorldMapScene() {
       (state.social?.playerAllianceId || "") +
       "|" +
       world.colonySpots.map((s) => s.claimedBy || "").join(",") +
+      "|" +
+      (world.villages || []).map((v) => `${v.id}:${v.level}:${Math.round(v.mood)}:${v.upgrade ? 1 : 0}:${v.owner || ""}`).join(",") +
+      "|" +
+      (world.villageSpots || []).map((sp) => `${sp.id}:${sp.claimedBy || ""}`).join(",") +
       "|" +
       (state.wonders?.unlocked ? "U" : "L") +
       "|" +
@@ -791,8 +973,33 @@ export function createWorldMapScene() {
 
     // Farming villages (Green hut clusters + wheat fields)
     for (const v of world.villages || []) {
-      const model = createMiniVillageModel();
-      addCityMarker(world, "village", v.id, v.x, v.z, model, null, null, "#3ca35b");
+      const model = createMiniVillageModel(v.level);
+      const badge = createVillageMedallion();
+      badge.position.set(0, 1.55, 0);
+      model.add(badge);
+      addCityMarker(
+        world,
+        "village",
+        v.id,
+        v.x,
+        v.z,
+        model,
+        v.name,
+        `Lv.${v.level} · ${v.owner === "self" ? "Yours" : v.owner ? "Held" : "Unowned"} · Mood ${Math.round(v.mood)}%`,
+        "#3ca35b"
+      );
+    }
+
+    for (const spot of world.villageSpots || []) {
+      if (spot.claimedBy) continue;
+      const g = new THREE.Group();
+      const ring = new THREE.Mesh(new THREE.RingGeometry(0.55, 0.78, 18), new THREE.MeshBasicMaterial({ color: 0xf0d27a, side: THREE.DoubleSide }));
+      ring.rotation.x = -Math.PI / 2;
+      ring.position.y = 0.08;
+      const post = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.1, 0.7, 6), MAT.wood);
+      post.position.y = 0.35;
+      g.add(ring, post);
+      addCityMarker(world, "villageSpot", spot.id, spot.x, spot.z, g, spot.name, "Empty village spot", "#e8b942");
     }
 
     // Unclaimed colony spots (Cyan pier beacon)
@@ -823,6 +1030,14 @@ export function createWorldMapScene() {
   }
 
   function update(elapsedSec, camera, state) {
+    if (guideGroup.visible) {
+      const bounce = Math.sin(elapsedSec * 5.2) * 0.35;
+      arrowCone.position.y = 3.4 + bounce;
+      arrowStem.position.y = 4.3 + bounce;
+      arrowCone.rotation.y = elapsedSec * 1.8;
+      const rs = 1 + Math.sin(elapsedSec * 4.5) * 0.14;
+      ring.scale.set(rs, rs, 1);
+    }
     if (ocean) ocean.material.uniforms.uTime.value = elapsedSec;
     if (state) syncMovements(state, Date.now());
 
@@ -885,5 +1100,31 @@ export function createWorldMapScene() {
     sync,
     update,
     getInteractiveMeshes: () => interactiveMeshes,
+    getMovementFocus: (state, movementId) => {
+      const mv = (state.movements || []).find((m) => m.id === movementId);
+      if (!mv) return null;
+      const { origin, target } = movementEndpoints(state, mv);
+      return { x: (origin.x + target.x) / 2, z: (origin.z + target.z) / 2 };
+    },
+    setGuideVillage: (state, villageId) => {
+      guideVillageId = villageId || null;
+      if (!guideVillageId) {
+        guideGroup.visible = false;
+        return null;
+      }
+      const v = state.world?.villages?.find((x) => x.id === guideVillageId);
+      if (!v) {
+        guideGroup.visible = false;
+        return null;
+      }
+      const y = getIslandElevationAt(state.world, v.x, v.z);
+      guideGroup.position.set(v.x, y + 0.05, v.z);
+      guideGroup.visible = true;
+      return { x: v.x, z: v.z };
+    },
+    getVillagePosition: (state, villageId) => {
+      const v = state.world?.villages?.find((x) => x.id === villageId);
+      return v ? { x: v.x, z: v.z } : null;
+    },
   };
 }

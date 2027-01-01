@@ -531,6 +531,38 @@ function createEnvironmentDetails() {
     { x: 15.2, z: -1.4, w: 4.4, d: 3.4, rot: 0.25 },
   ];
 
+  // Former city-view farming village plots, filled with groves and small fields.
+  const formerVillagePlots = [
+    { x: -19.2, z: 6.5 },
+    { x: 19.2, z: -5.5 },
+    { x: -16.8, z: 17.5 },
+    { x: 17.2, z: 16.2 },
+  ];
+  for (const plot of formerVillagePlots) {
+    const py = getIslandHeight(plot.x, plot.z);
+    if (py < 0.8) continue;
+    const grove = new THREE.Group();
+    grove.position.set(plot.x, py, plot.z);
+    const soil = new THREE.Mesh(new THREE.BoxGeometry(3.4, 0.12, 2.4), matSoil);
+    soil.position.y = 0.06;
+    soil.receiveShadow = true;
+    grove.add(soil);
+    for (let r = 0; r < 3; r++) {
+      const strip = new THREE.Mesh(new THREE.BoxGeometry(2.8, 0.22, 0.42), r % 2 ? matWheatBright : matWheat);
+      strip.position.set(0, 0.2, -0.7 + r * 0.7);
+      grove.add(strip);
+    }
+    for (const [tx, tz, h] of [[-1.8, 1.3, 2.4], [1.7, -1.2, 2.8], [2.1, 1.4, 2.1]]) {
+      const trunk = new THREE.Mesh(new THREE.CylinderGeometry(0.12, 0.16, h * 0.35, 5), matWall);
+      trunk.position.set(tx, h * 0.18, tz);
+      const crown = new THREE.Mesh(new THREE.ConeGeometry(0.7, h * 0.8, 6), new THREE.MeshStandardMaterial({ color: 0x2f6b38, roughness: 0.88 }));
+      crown.position.set(tx, h * 0.62, tz);
+      crown.castShadow = true;
+      grove.add(trunk, crown);
+    }
+    group.add(grove);
+  }
+
   for (const fp of fieldPlots) {
     const fy = getIslandHeight(fp.x, fp.z);
     if (fy < 1.0) continue;

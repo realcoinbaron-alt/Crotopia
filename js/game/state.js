@@ -27,10 +27,12 @@ import {
   resolveCity,
 } from "./production.js";
 import { QUEST_DEFS, evaluateQuests } from "./quests.js";
+import { VILLAGE_MAX_LEVEL, getVillageLevelDef, getVillageUpgradeCost, getVillageClaimCost } from "./data/villages.js";
+import { REPUTATION_FROM_KILLS } from "./data/reputation.js";
 
 export const STORAGE_KEY = "crotopia_state";
 export const LEGACY_STORAGE_KEY = "grepolis_polis_state_v1";
-export const STATE_VERSION = 14;
+export const STATE_VERSION = 15;
 export const MAX_BUILD_QUEUE = 2;
 export const MAX_RECRUIT_QUEUE = 4;
 
@@ -97,6 +99,7 @@ export function createInitialState(now = Date.now(), seed = 133742) {
     version: STATE_VERSION,
     rngSeed: seed >>> 0,
     playerName: "Archon",
+    reputation: 0,
     activeCityId: primary.id,
     cities: {
       [primary.id]: primary,
@@ -166,6 +169,7 @@ export function migrate(raw, now = Date.now()) {
     data.activeCityId = Object.keys(data.cities)[0];
   }
   if (typeof data.rngSeed !== "number") data.rngSeed = 133742;
+  data.reputation = Math.max(0, Number(data.reputation) || 0);
   if (typeof data.lastTickAt !== "number") data.lastTickAt = now;
 
   for (const city of Object.values(data.cities)) {
@@ -210,6 +214,12 @@ export function migrate(raw, now = Date.now()) {
     for (const v of freshWorld.villages) {
       if (!haveV.has(v.id)) data.world.villages.push(v);
     }
+    if (!Array.isArray(data.world.villages)) data.world.villages = [];
+    if (!Array.isArray(data.world.villageSpots)) data.world.villageSpots = [];
+    const haveVS = new Set(data.world.villageSpots.map((sp) => sp.id));
+    for (const sp of freshWorld.villageSpots || []) {
+      if (!haveVS.has(sp.id)) data.world.villageSpots.push({ ...sp });
+    }
     const haveSp = new Set((data.world.colonySpots || []).map((s) => s.id));
     for (const sp of freshWorld.colonySpots) {
       if (!haveSp.has(sp.id)) data.world.colonySpots.push(sp);
@@ -219,6 +229,22 @@ export function migrate(raw, now = Date.now()) {
       if (!data.world.aiCities[aid] && data.version < 11) {
         data.world.aiCities[aid] = ai;
       }
+    }
+  }
+  const freshOwners = new Map(createInitialWorld(now).villages.map((v) => [v.id, v]));
+  for (const v of data.world.villages || []) {
+    if (v.owner === undefined) {
+      const fresh = freshOwners.get(v.id);
+      v.owner = fresh ? fresh.owner : "self";
+      if (v.defenders === undefined) v.defenders = fresh ? fresh.defenders : 0;
+    }
+    v.defenders = Math.max(0, Math.floor(Number(v.defenders) || 0));
+    v.level = Math.max(1, Math.min(VILLAGE_MAX_LEVEL, Math.floor(Number(v.level) || 1)));
+    v.mood = Math.max(0, Math.min(100, Number(v.mood) || 0));
+    if (v.upgrade && typeof v.upgrade === "object" && typeof v.upgrade.arrivesAt === "number") {
+      v.upgrade.targetLevel = Math.max(v.level + 1, Math.min(VILLAGE_MAX_LEVEL, Math.floor(Number(v.upgrade.targetLevel) || v.level + 1)));
+    } else {
+      v.upgrade = null;
     }
   }
   for (const city of Object.values(data.cities)) {
@@ -328,18 +354,32 @@ export function tickState(state, now = Date.now(), options = {}) {
     }
   }
 
-  // Recover farming village mood over real time (+2 mood/min)
+  // Recover farming village mood over real time; higher levels recover faster.
+  // Finish timestamped village upgrades sent by the player.
   if (state.world?.villages) {
     for (const v of state.world.villages) {
+      if (v.upgrade && v.upgrade.arrivesAt <= now) {
+        v.level = Math.min(VILLAGE_MAX_LEVEL, v.upgrade.targetLevel || v.level + 1);
+        v.upgrade = null;
+        state.stats = state.stats || {};
+        state.stats.villageUpgrades = (state.stats.villageUpgrades || 0) + 1;
+      }
+      const moodRate = getVillageLevelDef(v.level).moodPerMin;
       if (v.mood < 100) {
-        v.mood = Math.min(100, v.mood + (2 / 60) * dt);
+        v.mood = Math.min(100, v.mood + (moodRate / 60) * dt);
       }
     }
+    evaluateQuests(state);
   }
 
   // Process timestamped troop movements (attacks, returns, AI raids)
   const remainingMovements = [];
   for (const mv of state.movements || []) {
+    if (mv.visualOnly) {
+      if (!mv.returning && mv.arrivesAt <= now) continue;
+      remainingMovements.push(mv);
+      continue;
+    }
     if (!mv.returning && mv.arrivesAt <= now) {
       if (mv.kind === "attack") {
         const origin = state.cities[mv.fromCityId];
@@ -354,6 +394,7 @@ export function tickState(state, now = Date.now(), options = {}) {
             isSea: mv.isSea,
             now,
           });
+          awardBattleReputation(rep, state, null);
           state.reports.unshift(rep);
           if (state.reports.length > 30) state.reports.length = 30;
           newReports.push(rep);
@@ -409,6 +450,7 @@ export function tickState(state, now = Date.now(), options = {}) {
             isSea: mv.isSea,
             now,
           });
+          awardBattleReputation(rep, state, null);
           if (rep.attackerWon) {
             const newId = `city_conq_${now % 10000}`;
             const conquered = createCityState(newId, target.name, {
@@ -433,14 +475,15 @@ export function tickState(state, now = Date.now(), options = {}) {
         if (origin && v) {
           // Light village militia defense scaled by level & low mood
           const militiaCount = Math.max(1, v.level + (v.mood < 50 ? 2 : 0));
+          const stores = getVillageLevelDef(v.level).storage;
           const villageProxy = {
             name: v.name,
             wallLevel: 0,
             units: { swordsman: militiaCount },
             resources: {
-              wood: 140 * v.level,
-              stone: 140 * v.level,
-              silver: 110 * v.level,
+              wood: stores,
+              stone: stores,
+              silver: Math.round(stores * 0.8),
             },
           };
           const rep = resolveBattle(state, {
@@ -454,8 +497,11 @@ export function tickState(state, now = Date.now(), options = {}) {
           });
           rep.isVillageRaid = true;
           rep.villageId = v.id;
+          awardBattleReputation(rep, state, null);
           v.mood = Math.max(15, v.mood - 18);
           v.cooldownUntil = now + 25000;
+          if (rep.attackerWon) v.defenders = 0;
+          rep.villageDefendersCleared = Boolean(rep.attackerWon);
           state.reports.unshift(rep);
           if (state.reports.length > 30) state.reports.length = 30;
           newReports.push(rep);
@@ -509,6 +555,7 @@ export function tickState(state, now = Date.now(), options = {}) {
             isSea: mv.isSea,
             now,
           });
+          awardBattleReputation(rep, null, state);
           state.reports.unshift(rep);
           if (state.reports.length > 30) state.reports.length = 30;
           newReports.push(rep);
@@ -543,6 +590,99 @@ export function tickState(state, now = Date.now(), options = {}) {
 /**
  * Pure action/command processor — usable on both client store and authoritative Node server.
  */
+
+function unitPopulation(id) {
+  return UNIT_DEFS[id]?.pop || MYTH_UNIT_DEFS[id]?.pop || 1;
+}
+
+function fallenPopulation(report, side) {
+  const groups = side === "defender"
+    ? [report.seaLossesDef, report.landLossesDef]
+    : [report.seaLossesAtt, report.landLossesAtt];
+  let pop = 0;
+  for (const losses of groups) {
+    for (const [id, count] of Object.entries(losses || {})) {
+      pop += (Number(count) || 0) * unitPopulation(id);
+    }
+  }
+  return pop;
+}
+
+function grantReputation(state, amount) {
+  if (!state || !(amount > 0)) return 0;
+  const before = Math.max(0, Number(state.reputation) || 0);
+  const gained = Math.round(amount * 10) / 10;
+  state.reputation = Math.round((before + gained) * 10) / 10;
+  return gained;
+}
+
+/**
+ * Award reputation for enemy troops killed.
+ * attackerState / defenderState are the player states that should receive the points.
+ * Pass null when that side is not a player (AI).
+ */
+export function awardBattleReputation(report, attackerState, defenderState) {
+  const ratio = REPUTATION_FROM_KILLS.reputationPerPopulation;
+  const attackerGain = grantReputation(attackerState, fallenPopulation(report, "defender") * ratio);
+  const defenderGain = grantReputation(defenderState, fallenPopulation(report, "attacker") * ratio);
+  report.reputationAttacker = attackerGain;
+  report.reputationDefender = defenderGain;
+  report.reputationGained = attackerState ? attackerGain : defenderGain;
+  return report;
+}
+
+function pushRouteVisual(state, now, spec) {
+  state.movements = state.movements || [];
+  state.movements.push({
+    id: "mv_route_" + now + "_" + randomInt(state, 100, 999),
+    visualOnly: true,
+    units: {},
+    departedAt: now,
+    arrivesAt: now + (spec.durationSec || 6) * 1000,
+    returning: false,
+    ...spec,
+  });
+}
+
+export function controlsVillage(state, village) {
+  return Boolean(village) && village.owner === "self";
+}
+
+export function countControlledVillages(state) {
+  return (state.world?.villages || []).filter((v) => v.owner === "self").length;
+}
+
+export function villageClaimCost(state) {
+  return getVillageClaimCost(countControlledVillages(state));
+}
+
+export function ownsCityOnIsland(state, islandId) {
+  return Object.values(state.cities || {}).some((c) => c.islandId === islandId);
+}
+
+export function villageOwnerLabel(state, village) {
+  if (!village || village.owner == null) return "Unowned";
+  if (village.owner === "self") return "Yours";
+  const ai = state.world?.aiCities?.[village.owner];
+  if (ai) return ai.name || ai.owner || "AI";
+  if (String(village.owner).startsWith("player:")) return String(village.owner).slice(7);
+  return "Another ruler";
+}
+
+export function canUpgradeVillage(state, village) {
+  if (!controlsVillage(state, village)) return false;
+  if (!village) return false;
+  const owned = Object.values(state.cities || {}).some((c) => c.islandId === village.islandId);
+  if (owned) return true;
+  const allianceId = state.social?.playerAllianceId;
+  if (!allianceId) return false;
+  const allies = [
+    ...Object.values(state.world?.playerCities || {}),
+    ...Object.values(state.world?.aiCities || {}),
+  ];
+  return allies.some((c) => c.islandId === village.islandId && c.allianceId === allianceId);
+}
+
 export function applyAction(state, action, now = Date.now()) {
   if (!action || !action.type) return { ok: false, error: "Invalid action" };
 
@@ -933,11 +1073,14 @@ export function applyAction(state, action, now = Date.now()) {
       const wait = Math.ceil((v.cooldownUntil - now) / 1000);
       return { ok: false, error: `Village recovering (${wait}s)` };
     }
+    if (!controlsVillage(state, v)) {
+      return { ok: false, error: "You do not control this village. Raid it, then take it over with reputation." };
+    }
     const isLoot = action.type === "villageLoot";
     if (isLoot && v.mood < 30) {
       return { ok: false, error: "Village mood too low to loot (wait for recovery)" };
     }
-    const base = 35 * v.level;
+    const base = 35 * v.level * getVillageLevelDef(v.level).demandMult;
     const mult = isLoot ? 2.2 : 1;
     const gain = Math.round(base * mult);
     const cap = getStorageCap(city);
@@ -990,9 +1133,123 @@ export function applyAction(state, action, now = Date.now()) {
     return { ok: true, movement: mv, travelSec };
   }
 
+  if (action.type === "villageUpgrade") {
+    const v = state.world?.villages?.find((x) => x.id === action.villageId);
+    if (!v) return { ok: false, error: "Unknown farming village" };
+    if (!canUpgradeVillage(state, v)) {
+      return { ok: false, error: "You need a city on this island, or an allied city there, to upgrade this village" };
+    }
+    if (!controlsVillage(state, v)) {
+      return { ok: false, error: "You can only upgrade a village you control" };
+    }
+    if (v.upgrade) return { ok: false, error: "Supplies are already on the way to this village" };
+    const next = getVillageUpgradeCost(v.level);
+    if (!next) return { ok: false, error: "Village is already at maximum level" };
+    if (!canAfford(city.resources, next.cost)) return { ok: false, error: "Not enough resources to send" };
+    city.resources.wood -= next.cost.wood;
+    city.resources.stone -= next.cost.stone;
+    city.resources.silver -= next.cost.silver;
+    pushRouteVisual(state, now, {
+      kind: "villageSupply",
+      fromCityId: city.id,
+      fromName: city.name,
+      villageId: v.id,
+      toName: v.name,
+      isSea: city.islandId !== v.islandId,
+      durationSec: next.durationSec,
+      arrivesAt: now + next.durationSec * 1000,
+    });
+    v.upgrade = {
+      targetLevel: v.level + 1,
+      startedAt: now,
+      arrivesAt: now + next.durationSec * 1000,
+      fromCityId: city.id,
+    };
+    return { ok: true, village: v, upgrade: v.upgrade };
+  }
+
+  if (action.type === "villageTakeover") {
+    const v = state.world?.villages?.find((x) => x.id === action.villageId);
+    if (!v) return { ok: false, error: "Unknown farming village" };
+    if (controlsVillage(state, v)) return { ok: false, error: "You already control this village" };
+    if (!ownsCityOnIsland(state, v.islandId)) {
+      return { ok: false, error: "You need a city on this island to take over this village" };
+    }
+    if ((v.defenders || 0) > 0) {
+      return { ok: false, error: "This village is protected. Raid it successfully to clear its defenders first." };
+    }
+    const cost = villageClaimCost(state);
+    const have = Math.max(0, Number(state.reputation) || 0);
+    if (have < cost) {
+      return { ok: false, error: "Not enough reputation (" + have + "/" + cost + "). Earn reputation by defeating enemy troops." };
+    }
+    state.reputation = Math.round((have - cost) * 10) / 10;
+    v.owner = "self";
+    v.defenders = 0;
+    pushRouteVisual(state, now, {
+      kind: "villageClaim",
+      fromCityId: city.id,
+      fromName: city.name,
+      villageId: v.id,
+      toName: v.name,
+      isSea: city.islandId !== v.islandId,
+      durationSec: 6,
+    });
+    state.stats = state.stats || {};
+    state.stats.villagesClaimed = (state.stats.villagesClaimed || 0) + 1;
+    evaluateQuests(state);
+    return { ok: true, village: v, cost };
+  }
+
+  if (action.type === "foundVillage") {
+    const spot = state.world?.villageSpots?.find((sp) => sp.id === action.spotId);
+    if (!spot) return { ok: false, error: "Unknown village spot" };
+    if (spot.claimedBy) return { ok: false, error: "This village spot is already taken" };
+    if (!ownsCityOnIsland(state, spot.islandId)) {
+      return { ok: false, error: "You can only found a village on an island where you own a city" };
+    }
+    const cost = villageClaimCost(state);
+    const have = Math.max(0, Number(state.reputation) || 0);
+    if (have < cost) {
+      return { ok: false, error: "Not enough reputation (" + have + "/" + cost + "). Earn reputation by defeating enemy troops." };
+    }
+    state.reputation = Math.round((have - cost) * 10) / 10;
+    const village = {
+      id: "v_found_" + spot.id,
+      islandId: spot.islandId,
+      name: spot.name,
+      x: spot.x,
+      z: spot.z,
+      mood: 90,
+      level: 1,
+      cooldownUntil: 0,
+      owner: "self",
+      defenders: 0,
+      upgrade: null,
+    };
+    state.world.villages.push(village);
+    spot.claimedBy = "self";
+    pushRouteVisual(state, now, {
+      kind: "villageClaim",
+      fromCityId: city.id,
+      fromName: city.name,
+      villageId: village.id,
+      toName: village.name,
+      isSea: false,
+      durationSec: 6,
+    });
+    state.stats = state.stats || {};
+    state.stats.villagesClaimed = (state.stats.villagesClaimed || 0) + 1;
+    evaluateQuests(state);
+    return { ok: true, village, cost };
+  }
+
   if (action.type === "villageTrade") {
     const v = state.world?.villages?.find((x) => x.id === action.villageId);
     if (!v) return { ok: false, error: "Unknown farming village" };
+    if (!controlsVillage(state, v)) {
+      return { ok: false, error: "You can only trade with a village you control" };
+    }
     const { give, receive } = action;
     const amount = Math.floor(Number(action.amount) || 100);
     const valid = ["wood", "stone", "silver"];
@@ -1002,10 +1259,19 @@ export function applyAction(state, action, now = Date.now()) {
     if (amount <= 0 || city.resources[give] < amount) {
       return { ok: false, error: `Not enough ${give}` };
     }
-    const received = Math.round(amount * 1.15);
+    const received = Math.round(amount * getVillageLevelDef(v.level).tradeRatio);
     const cap = getStorageCap(city);
     city.resources[give] -= amount;
     city.resources[receive] = Math.min(cap, city.resources[receive] + received);
+    pushRouteVisual(state, now, {
+      kind: "villageTrade",
+      fromCityId: city.id,
+      fromName: city.name,
+      villageId: v.id,
+      toName: v.name,
+      isSea: city.islandId !== v.islandId,
+      durationSec: 5,
+    });
     return { ok: true, give, receive, amount, received };
   }
 

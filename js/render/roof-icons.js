@@ -258,3 +258,12 @@ export function createRoofIcons(scene, camera, getProviders) {
 
   return { mesh, update, pick, getEntries: () => entries };
 }
+
+export function getRoofIconAtlas() {
+  return getAtlas();
+}
+
+export function roofIconTile(id) {
+  const tile = IDS.indexOf(id);
+  return { tile, col: tile % GRID, row: Math.floor(tile / GRID), grid: GRID };
+}

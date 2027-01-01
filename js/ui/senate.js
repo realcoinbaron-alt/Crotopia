@@ -22,7 +22,8 @@ import {
   getTotalArmyCount,
   getUpgradeCost,
 } from "../game/production.js";
-import { MAX_BUILD_QUEUE, MAX_RECRUIT_QUEUE, getActiveCity } from "../game/state.js";
+import { MAX_BUILD_QUEUE, MAX_RECRUIT_QUEUE, canUpgradeVillage, controlsVillage, getActiveCity, ownsCityOnIsland, villageClaimCost, villageOwnerLabel } from "../game/state.js";
+import { VILLAGE_MAX_LEVEL, getVillageLevelDef, getVillageUpgradeCost } from "../game/data/villages.js";
 import { getAllQuests } from "../game/quests.js";
 import { computeTravelSec } from "../game/combat.js";
 import { computeRankings } from "../game/rankings.js";
@@ -46,7 +47,7 @@ function formatLeft(ms) {
  * - Barracks recruitment & unit roster popup
  * - Full Senate upgrade panel
  */
-export function createSenateUI(store, { onClose, showToast, onGuideQuest, onSelectRankTarget } = {}) {
+export function createSenateUI(store, { onClose, showToast, onGuideQuest, onSelectRankTarget, onMovementStarted } = {}) {
   const backdrop = document.getElementById("popup-backdrop");
   const card = document.getElementById("popup-card");
 
@@ -159,6 +160,12 @@ export function createSenateUI(store, { onClose, showToast, onGuideQuest, onSele
 
   function openIsland(islandId) {
     activeMode = { kind: "island", islandId };
+    backdrop.classList.remove("hidden");
+    render(store.getState());
+  }
+
+  function openVillageSpot(spotId) {
+    activeMode = { kind: "villageSpot", spotId };
     backdrop.classList.remove("hidden");
     render(store.getState());
   }
@@ -737,6 +744,99 @@ export function createSenateUI(store, { onClose, showToast, onGuideQuest, onSele
     `;
   }
 
+
+  function villageUpgradeHtml(state, v, now) {
+    const cur = getVillageLevelDef(v.level);
+    const next = getVillageUpgradeCost(v.level);
+    const allowed = canUpgradeVillage(state, v);
+    const city = getActiveCity(state);
+    const demandNow = Math.round(35 * v.level * cur.demandMult);
+    const benefits = `Demand ${demandNow} of each resource · Trade 100 → ${Math.round(100 * cur.tradeRatio)} · Storage ${cur.storage} · Mood +${cur.moodPerMin}/min`;
+    let action = "";
+    if (v.upgrade) {
+      const left = Math.max(0, Math.ceil((v.upgrade.arrivesAt - now) / 1000));
+      action = `<p class="building-desc">Supplies are on the way. Level ${v.upgrade.targetLevel} arrives in ${left}s.</p>`;
+    } else if (!next) {
+      action = `<p class="building-desc">This village is fully upgraded.</p>`;
+    } else {
+      const afford = canAfford(city.resources, next.cost);
+      const nb = getVillageLevelDef(v.level + 1);
+      action = `
+        <div class="senate-row-effect">Next: Lv.${v.level + 1} · 🪵${next.cost.wood} 🪨${next.cost.stone} 🪙${next.cost.silver} · ${next.durationSec}s delivery</div>
+        <div class="senate-row-effect">Then: Demand ${Math.round(35 * (v.level + 1) * nb.demandMult)} · Trade 100 → ${Math.round(100 * nb.tradeRatio)} · Storage ${nb.storage} · Mood +${nb.moodPerMin}/min</div>
+        <div class="popup-actions">
+          <button class="btn-primary" data-village-upgrade="${v.id}" ${allowed && afford ? "" : "disabled"}>⬆️ Upgrade to Lv.${v.level + 1}</button>
+        </div>
+        ${allowed ? "" : `<p class="building-desc">Upgrade needs a city of yours, or an allied city, on this island.</p>`}
+      `;
+    }
+    return `
+      <div class="unit-card">
+        <div class="senate-row-name">Level ${v.level} / ${VILLAGE_MAX_LEVEL}</div>
+        <div class="senate-row-effect">${benefits}</div>
+        ${action}
+      </div>`;
+  }
+
+  function reputationNote(state, cost) {
+    const have = Math.floor(Math.max(0, Number(state.reputation) || 0));
+    if (have >= cost) return `<p class="building-desc">Reputation ${have} / ${cost}.</p>`;
+    return `<p class="building-desc">Not enough reputation (${have}/${cost}). Earn reputation by defeating enemy troops.</p>`;
+  }
+
+  function villageControlHtml(state, v) {
+    const owner = villageOwnerLabel(state, v);
+    if (controlsVillage(state, v)) {
+      return `<div class="senate-row-effect">Controlled by you</div>`;
+    }
+    const cost = villageClaimCost(state);
+    const have = Math.max(0, Number(state.reputation) || 0);
+    const defended = (v.defenders || 0) > 0;
+    const local = ownsCityOnIsland(state, v.islandId);
+    const can = !defended && local && have >= cost;
+    let why = "";
+    if (defended) why = `<p class="building-desc">Protected by ${v.defenders} defenders. Raid it successfully to clear them first.</p>`;
+    else if (!local) why = `<p class="building-desc">You need a city on this island to take over this village.</p>`;
+    return `
+      <div class="unit-card">
+        <div class="senate-row-name">${owner}${defended ? " · Protected" : " · Unprotected"}</div>
+        ${why}
+        ${reputationNote(state, cost)}
+        <div class="popup-actions">
+          <button class="btn-primary" data-village-takeover="${v.id}" ${can ? "" : "disabled"}>Take over (${cost} reputation)</button>
+        </div>
+      </div>`;
+  }
+
+  function renderVillageSpotView(state, spotId) {
+    const spot = state.world?.villageSpots?.find((s) => s.id === spotId);
+    if (!spot) return;
+    const cost = villageClaimCost(state);
+    const have = Math.max(0, Number(state.reputation) || 0);
+    const local = ownsCityOnIsland(state, spot.islandId);
+    const taken = Boolean(spot.claimedBy);
+    const can = !taken && local && have >= cost;
+    card.innerHTML = `
+      <div class="popup-header">
+        <div class="popup-title-wrap">
+          <span class="popup-icon">🏕️</span>
+          <div>
+            <h2 class="popup-title">${spot.name}</h2>
+            <div class="popup-subtitle">${taken ? "Village founded here" : "Empty village spot"}</div>
+          </div>
+        </div>
+        <button class="btn-close" data-close="true" aria-label="Close">✕</button>
+      </div>
+      <div class="popup-body">
+        <p class="building-desc">Found a new farming village here. You must own a city on this island. The reputation cost rises with each village you already control.</p>
+        ${local ? "" : `<p class="building-desc">You can only found a village on an island where you own a city.</p>`}
+        ${reputationNote(state, cost)}
+        <div class="popup-actions">
+          <button class="btn-primary" data-found-village="${spot.id}" ${can ? "" : "disabled"}>Found village (${cost} reputation)</button>
+        </div>
+      </div>`;
+  }
+
   function renderVillageView(state, villageId, sub, now) {
     const v = state.world?.villages?.find((x) => x.id === villageId);
     if (!v) return;
@@ -807,17 +907,24 @@ export function createSenateUI(store, { onClose, showToast, onGuideQuest, onSele
         <button class="btn-close" data-close="true" aria-label="Close">✕</button>
       </div>
       <div class="popup-body">
-        <p class="building-desc">Demand peaceful tribute, send your army to Raid for big plunder, or trade surplus goods at 1:1.15.</p>
+        ${villageControlHtml(state, v)}
+        ${controlsVillage(state, v) ? `
+        <p class="building-desc">Demand tribute, raid for plunder, trade goods, or send resources to upgrade this village.</p>
+        ${villageUpgradeHtml(state, v, now)}
         <div class="popup-actions">
           <button class="btn-primary" data-village-demand="${v.id}" ${onCd ? "disabled" : ""}>🌾 Demand</button>
-          <button class="btn-primary" data-open-raid="${v.id}" style="background:linear-gradient(180deg,#d9534f,#a8322e);color:#fff">⚔️ Raid (Attack)</button>
+          <button class="btn-primary" data-open-raid="${v.id}" style="background:linear-gradient(180deg,#d9534f,#a8322e);color:#fff">⚔️ Raid</button>
         </div>
-        <div class="section-label">Quick Trade (100 → 115)</div>
+        <div class="section-label">Quick Trade (100 → ${Math.round(100 * getVillageLevelDef(v.level).tradeRatio)})</div>
         <div class="popup-actions">
           <button class="btn-train" data-vtrade="${v.id}:wood:stone">🪵→🪨</button>
           <button class="btn-train" data-vtrade="${v.id}:stone:silver">🪨→🪙</button>
           <button class="btn-train" data-vtrade="${v.id}:silver:wood">🪙→🪵</button>
-        </div>
+        </div>` : `
+        <p class="building-desc">You do not control this village, so it can only be raided. Clear its defenders with a successful raid, then take it over with reputation.</p>
+        <div class="popup-actions">
+          <button class="btn-primary" data-open-raid="${v.id}" style="background:linear-gradient(180deg,#d9534f,#a8322e);color:#fff">⚔️ Raid</button>
+        </div>`}
       </div>
     `;
   }
@@ -902,6 +1009,7 @@ export function createSenateUI(store, { onClose, showToast, onGuideQuest, onSele
             : tab === "season"
             ? `${row.seasonPoints} SP`
             : `${row.points} pts`;
+        const repText = tab === "players" && row.reputation ? ` · 🌿 ${row.reputation}` : "";
         const sub =
           tab === "alliances"
             ? `${row.members} member${row.members === 1 ? "" : "s"} · ${row.cities} cit${row.cities === 1 ? "y" : "ies"}`
@@ -911,7 +1019,7 @@ export function createSenateUI(store, { onClose, showToast, onGuideQuest, onSele
             <span class="rank-pos">${medal}</span>
             <div class="rank-main">
               <div class="rank-name">${row.name}${row.isSelf ? " (You)" : ""}</div>
-              <div class="rank-sub">${sub}</div>
+              <div class="rank-sub">${sub}${repText}</div>
             </div>
             <span class="rank-pts">${val}</span>
           </button>
@@ -1078,6 +1186,7 @@ export function createSenateUI(store, { onClose, showToast, onGuideQuest, onSele
         <div class="stat-grid">
           <div class="stat-box"><div class="stat-label">Plundered Loot</div><div class="stat-value">🪵${report.loot.wood} 🪨${report.loot.stone} 🪙${report.loot.silver}</div></div>
           <div class="stat-box"><div class="stat-label">Survivors Returning</div><div class="stat-value">${Object.values(report.survivors || {}).reduce((a, b) => a + b, 0)} troops</div></div>
+          ${report.reputationGained ? `<div class="stat-box"><div class="stat-label">Reputation</div><div class="stat-value">+${report.reputationGained} reputation</div></div>` : ""}
         </div>
         <div class="popup-actions">
           <button class="btn-primary" data-close="true">Awesome!</button>
@@ -1168,6 +1277,7 @@ export function createSenateUI(store, { onClose, showToast, onGuideQuest, onSele
                   ${r.navalBlocked ? "Naval assault repelled at harbor. " : ""}
                   ${r.wallDamaged ? `Wall damaged -${r.wallDamaged} lvls. ` : ""}
                   Loot: 🪵${r.loot.wood} 🪨${r.loot.stone} 🪙${r.loot.silver}
+                  ${r.reputationGained ? `<div>+${r.reputationGained} reputation</div>` : ""}
                 </div>
               </div>
             `
@@ -1488,6 +1598,8 @@ export function createSenateUI(store, { onClose, showToast, onGuideQuest, onSele
       renderSocialView(state, activeMode.tab);
     } else if (activeMode.kind === "colonySpot") {
       renderColonySpotView(state, activeMode.spotId);
+    } else if (activeMode.kind === "villageSpot") {
+      renderVillageSpotView(state, activeMode.spotId);
     } else if (activeMode.kind === "island") {
       renderIslandView(state, activeMode.islandId);
     } else {
@@ -1589,6 +1701,7 @@ export function createSenateUI(store, { onClose, showToast, onGuideQuest, onSele
     if (foundBtn) {
       const r = store.dispatch({ type: "foundCity", spotId: foundBtn.getAttribute("data-found-spot") });
       showToast?.(r.ok ? `👑 Colony Ship sailing! Arrives in ${r.travelSec}s.` : r.error);
+      if (r.ok) { close(); onMovementStarted?.(r); }
       if (r.ok) openReports();
       return;
     }
@@ -1602,6 +1715,7 @@ export function createSenateUI(store, { onClose, showToast, onGuideQuest, onSele
       }
       const r = store.dispatch({ type: "conquerCity", targetId, units });
       showToast?.(r.ok ? `👑 Conquest fleet sailing! Arrives in ${r.travelSec}s.` : r.error);
+      if (r.ok) { close(); onMovementStarted?.(r); }
       if (r.ok) openReports();
       return;
     }
@@ -1622,6 +1736,7 @@ export function createSenateUI(store, { onClose, showToast, onGuideQuest, onSele
       }
       const r = store.dispatch({ type: "sendSupport", targetId, units });
       showToast?.(r.ok ? `🛡️ Support marching! Arrives in ${r.travelSec}s.` : r.error);
+      if (r.ok) { close(); onMovementStarted?.(r); }
       if (r.ok) openReports();
       return;
     }
@@ -1643,6 +1758,8 @@ export function createSenateUI(store, { onClose, showToast, onGuideQuest, onSele
       const res = store.dispatch({ type: "sendAttack", targetId, units });
       if (res.ok) {
         showToast?.(`⚔️ Army marching! Arrives in ${res.travelSec}s.`);
+        close();
+        onMovementStarted?.(res);
         openReports();
       } else {
         showToast?.(res.error);
@@ -1688,6 +1805,7 @@ export function createSenateUI(store, { onClose, showToast, onGuideQuest, onSele
       if (r.ok) {
         showToast?.(`⚔️ Troops marching to raid! Arrives in ${r.travelSec}s.`);
         close();
+        onMovementStarted?.(r);
       } else {
         showToast?.(r.error);
       }
@@ -1725,6 +1843,32 @@ export function createSenateUI(store, { onClose, showToast, onGuideQuest, onSele
       onSelectRankTarget?.({ targetCityId: cid, x: Number(xs) || 0, z: Number(zs) || 0 });
       return;
     }
+    const vTake = e.target.closest("[data-village-takeover]");
+    if (vTake) {
+      const res = store.dispatch({ type: "villageTakeover", villageId: vTake.getAttribute("data-village-takeover") });
+      showToast?.(res.ok ? `Village taken over for ${res.cost} reputation` : res.error);
+      if (res.ok) onMovementStarted?.(res);
+      render(store.getState());
+      return;
+    }
+    const vFound = e.target.closest("[data-found-village]");
+    if (vFound) {
+      const res = store.dispatch({ type: "foundVillage", spotId: vFound.getAttribute("data-found-village") });
+      showToast?.(res.ok ? `Village founded for ${res.cost} reputation` : res.error);
+      if (res.ok) {
+        close();
+        onMovementStarted?.(res);
+      } else render(store.getState());
+      return;
+    }
+    const vUp = e.target.closest("[data-village-upgrade]");
+    if (vUp) {
+      const res = store.dispatch({ type: "villageUpgrade", villageId: vUp.getAttribute("data-village-upgrade") });
+      if (!res.ok) showToast?.(res.error || "Could not upgrade village");
+      else { showToast?.("Supplies sent to the village"); close(); onMovementStarted?.(res); }
+      render();
+      return;
+    }
     const vDem = e.target.closest("[data-village-demand]");
     if (vDem) {
       const res = store.dispatch({ type: "villageDemand", villageId: vDem.getAttribute("data-village-demand") });
@@ -1744,6 +1888,7 @@ export function createSenateUI(store, { onClose, showToast, onGuideQuest, onSele
       const [villageId, give, receive] = vTr.getAttribute("data-vtrade").split(":");
       const res = store.dispatch({ type: "villageTrade", villageId, give, receive, amount: 100 });
       showToast?.(res.ok ? `⚖️ Traded 100 ${give} → ${res.received} ${receive}!` : res.error);
+      if (res.ok) { close(); onMovementStarted?.(res); }
       render(store.getState());
       return;
     }
@@ -1917,6 +2062,7 @@ export function createSenateUI(store, { onClose, showToast, onGuideQuest, onSele
     openAiCity,
     openIsland,
     openColonySpot,
+    openVillageSpot,
     openMarket,
     openSocial,
     openReports,

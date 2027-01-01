@@ -11,7 +11,7 @@ import http from "node:http";
 import fs from "node:fs";
 import path from "node:path";
 import { attachWebSocket } from "./ws-lite.js";
-import { applyAction, createInitialState, getActiveCity, migrate, tickState } from "../js/game/state.js";
+import { applyAction, awardBattleReputation, createInitialState, getActiveCity, migrate, tickState } from "../js/game/state.js";
 import { computeTravelSec, getLandUnitCount, getTransportCapacity, resolveBattle } from "../js/game/combat.js";
 import { UNIT_DEFS } from "../js/game/data/units.js";
 import { getStorageCap } from "../js/game/production.js";
@@ -289,8 +289,11 @@ function tickPvpMovements(now) {
         if (rep.attackerWon) {
           db.pvpSupport = db.pvpSupport.filter((s) => s.toCityId !== defEntry.city.id);
         }
+        awardBattleReputation(rep, attEntry.state, defEntry.state);
+        const defRep = { ...rep, reputationGained: rep.reputationDefender || 0 };
+        rep.reputationGained = rep.reputationAttacker || 0;
         attEntry.state.reports.unshift(rep);
-        defEntry.state.reports.unshift({ ...rep });
+        defEntry.state.reports.unshift(defRep);
 
         const hasSurvivors = Object.values(rep.survivors || {}).some((c) => c > 0);
         if (hasSurvivors) {

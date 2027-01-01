@@ -58,7 +58,7 @@ function boot() {
   const buildings = createBuildingsManager(scene);
   const npcs = createNPCsManager(scene);
   const homeVillages = createHomeVillagesManager(scene, buildings.getRoofIcons());
-  const roofProviders = [buildings.getRoofIcons, homeVillages.getRoofIcons];
+  const roofProviders = [buildings.getRoofIcons];
   const roofIcons = createRoofIcons(scene, camera, () => roofProviders);
 
   const worldMap = createWorldMapScene();
@@ -70,6 +70,15 @@ function boot() {
   // 5. UI (menu hidden by default; opens on building tap) & optional multiplayer net client
   let senateUI = null;
   const hud = createHud(store, {
+    onFocusMovement: (id) => {
+      const go = () => {
+        worldMap.sync(store.getState());
+        const focus = worldMap.getMovementFocus(store.getState(), id);
+        if (focus) cameraCtrl.glideTo(focus, 40);
+      };
+      if (viewMode !== "map") transitionView("map", go);
+      else go();
+    },
     onOpenSenate: () => {
       buildings.setSelected("senate");
       senateUI.openSenate();
@@ -110,6 +119,7 @@ function boot() {
   function clearGuide() {
     activeGuide = null;
     homeVillages.setGuidePosition(null);
+    worldMap.setGuideVillage(store.getState(), null);
     senateUI.setGuideSelector(null);
     document.querySelectorAll(".guide-pulse").forEach((el) => el.classList.remove("guide-pulse"));
   }
@@ -162,10 +172,9 @@ function boot() {
         }
       } else if (target.startsWith("village:")) {
         const vId = target.slice("village:".length);
-        const pos = homeVillages.getVillagePosition(vId);
+        const pos = worldMap.setGuideVillage(store.getState(), vId);
         if (pos) {
-          cameraCtrl.glideTo(pos, 34);
-          homeVillages.setGuidePosition(pos);
+          cameraCtrl.glideTo(pos, 32);
           hud.showToast("🎯 Tap the highlighted Farming Village!");
         }
       } else if (target.startsWith("ui:")) {
@@ -193,6 +202,17 @@ function boot() {
     onClose: () => buildings.setSelected(null),
     showToast: hud.showToast,
     onGuideQuest: (qid) => startQuestGuide(qid),
+    onMovementStarted: () => {
+      const reveal = () => {
+        worldMap.sync(store.getState());
+        const mv = (store.getState().movements || []).slice(-1)[0];
+        const focus = mv && worldMap.getMovementFocus(store.getState(), mv.id);
+        if (focus) cameraCtrl.glideTo(focus, 42);
+        hud.showToast("Route shown on the world map");
+      };
+      if (viewMode !== "map") transitionView("map", reveal);
+      else reveal();
+    },
     onSelectRankTarget: ({ targetCityId, x, z }) => {
       transitionView("map", () => {
         cameraCtrl.glideTo({ x, z }, 38);
@@ -221,9 +241,13 @@ function boot() {
       const hits = raycaster.intersectObjects(worldMap.getInteractiveMeshes(), false);
       if (hits.length > 0) {
         const { mapKind, mapId } = hits[0].object.userData;
-        if (mapKind === "village") senateUI.openVillage(mapId);
+        if (mapKind === "village") {
+          worldMap.setGuideVillage(store.getState(), null);
+          senateUI.openVillage(mapId);
+        }
         else if (mapKind === "aiCity" || mapKind === "rivalPlayer") senateUI.openAiCity(mapId);
         else if (mapKind === "colonySpot") senateUI.openColonySpot(mapId);
+        else if (mapKind === "villageSpot") senateUI.openVillageSpot(mapId);
         else if (mapKind === "wonder") senateUI.openWonders(mapId);
         else if (mapKind === "island") senateUI.openIsland(mapId);
         else if (mapKind === "playerCity") {
@@ -240,20 +264,8 @@ function boot() {
     if (emblem) {
       audio.playTap();
       homeVillages.setGuidePosition(null);
-      if (emblem.kind === "village") {
-        senateUI.openVillage(emblem.id, "main");
-      } else {
-        buildings.setSelected(emblem.id);
-        senateUI.openBuilding(emblem.id);
-      }
-      return;
-    }
-    // Check home-island Farming Villages first, then buildings
-    const vHits = raycaster.intersectObjects(homeVillages.getInteractiveMeshes(), false);
-    if (vHits.length > 0 && vHits[0].object.userData.villageId) {
-      audio.playTap();
-      homeVillages.setGuidePosition(null);
-      senateUI.openVillage(vHits[0].object.userData.villageId, "main");
+      buildings.setSelected(emblem.id);
+      senateUI.openBuilding(emblem.id);
       return;
     }
     const hits = raycaster.intersectObjects(buildings.getInteractiveMeshes(), false);

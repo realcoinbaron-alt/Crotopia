@@ -173,7 +173,8 @@ export function createHomeVillagesManager(scene, buildingGuideEntries = []) {
 
   function sync(state) {
     const city = getActiveCity(state);
-    const islandVillages = (state.world?.villages || []).filter((v) => v.islandId === city.islandId).slice(0, 4);
+    // Farming villages now live on the world map, not in the city view.
+    const islandVillages = [];
 
     if (lastCityIsland !== city.islandId) {
       lastCityIsland = city.islandId;

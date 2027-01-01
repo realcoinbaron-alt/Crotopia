@@ -77,6 +77,9 @@ html, body {
   max-width: calc(100vw - 16px);
 }
 
+.res-rep .res-rate { color: #e8c56b; }
+.laurel-icon { display: block; }
+
 .res-pill {
   display: flex;
   align-items: center;
@@ -1128,4 +1131,33 @@ html, body {
     gap: 2px;
     padding: 2px 3px;
   }
+}
+
+.movements-panel {
+  position: fixed;
+  left: 12px;
+  right: 12px;
+  bottom: calc(var(--bottom-hud-height, 110px) + 8px);
+  z-index: 24;
+  background: rgba(12, 28, 46, 0.94);
+  border: 1.5px solid var(--border-gold);
+  border-radius: 16px;
+  padding: 10px;
+  color: var(--text-light);
+  max-height: 42vh;
+  overflow: auto;
+}
+.movements-title { font-weight: 700; margin-bottom: 6px; }
+.movement-row {
+  display: block;
+  width: 100%;
+  text-align: left;
+  min-height: 44px;
+  margin-top: 6px;
+  border: 0;
+  border-radius: 12px;
+  padding: 8px 10px;
+  background: rgba(255,255,255,0.08);
+  color: inherit;
+  font: inherit;
 }

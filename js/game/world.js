@@ -53,18 +53,18 @@ export function createInitialWorld(now = Date.now()) {
   const islands = ISLAND_DEFS.map((isl) => ({ ...isl }));
 
   const villages = [
-    { id: "v_delos_1", islandId: "isl_delos", name: "Olympos Hamlet", x: -3.6, z: -3.0, mood: 90, level: 1, cooldownUntil: 0 },
-    { id: "v_delos_2", islandId: "isl_delos", name: "Kynthos Groves", x: 3.8, z: -2.2, mood: 85, level: 1, cooldownUntil: 0 },
-    { id: "v_delos_3", islandId: "isl_delos", name: "Aegean Fishery", x: 0.4, z: 4.1, mood: 95, level: 2, cooldownUntil: 0 },
-    { id: "v_naxos_1", islandId: "isl_naxos", name: "Apollonas Village", x: 19.6, z: 3.2, mood: 80, level: 2, cooldownUntil: 0 },
-    { id: "v_naxos_2", islandId: "isl_naxos", name: "Filoti Orchards", x: 25.0, z: 8.4, mood: 88, level: 1, cooldownUntil: 0 },
-    { id: "v_paros_1", islandId: "isl_paros", name: "Naoussa Quay", x: -22.2, z: 8.0, mood: 85, level: 2, cooldownUntil: 0 },
-    { id: "v_mykonos_1", islandId: "isl_mykonos", name: "Ano Mera", x: 15.8, z: -16.2, mood: 90, level: 1, cooldownUntil: 0 },
-    { id: "v_santorini_1", islandId: "isl_santorini", name: "Oia Cliffs", x: -7.5, z: 24.2, mood: 85, level: 2, cooldownUntil: 0 },
-    { id: "v_syros_1", islandId: "isl_syros", name: "Ermoupoli", x: -10.8, z: -12.6, mood: 92, level: 1, cooldownUntil: 0 },
-    { id: "v_crete_1", islandId: "isl_crete", name: "Phaistos Farms", x: 10.5, z: 38.5, mood: 88, level: 3, cooldownUntil: 0 },
-    { id: "v_kos_1", islandId: "isl_kos", name: "Asklepion", x: 43.2, z: 6.4, mood: 86, level: 2, cooldownUntil: 0 },
-    { id: "v_milos_1", islandId: "isl_milos", name: "Plaka Ridge", x: -27.2, z: 25.6, mood: 84, level: 2, cooldownUntil: 0 },
+    { id: "v_delos_1", islandId: "isl_delos", name: "Olympos Hamlet", x: -3.6, z: -3.0, mood: 90, level: 1, cooldownUntil: 0, owner: "self", defenders: 0 },
+    { id: "v_delos_2", islandId: "isl_delos", name: "Kynthos Groves", x: 3.8, z: -2.2, mood: 85, level: 1, cooldownUntil: 0, owner: "self", defenders: 0 },
+    { id: "v_delos_3", islandId: "isl_delos", name: "Aegean Fishery", x: 0.4, z: 4.1, mood: 95, level: 2, cooldownUntil: 0, owner: null, defenders: 0 },
+    { id: "v_naxos_1", islandId: "isl_naxos", name: "Apollonas Village", x: 19.6, z: 3.2, mood: 80, level: 2, cooldownUntil: 0, owner: "ai_corinth", defenders: 3 },
+    { id: "v_naxos_2", islandId: "isl_naxos", name: "Filoti Orchards", x: 25.0, z: 8.4, mood: 88, level: 1, cooldownUntil: 0, owner: "ai_corinth", defenders: 3 },
+    { id: "v_paros_1", islandId: "isl_paros", name: "Naoussa Quay", x: -22.2, z: 8.0, mood: 85, level: 2, cooldownUntil: 0, owner: null, defenders: 2 },
+    { id: "v_mykonos_1", islandId: "isl_mykonos", name: "Ano Mera", x: 15.8, z: -16.2, mood: 90, level: 1, cooldownUntil: 0, owner: null, defenders: 2 },
+    { id: "v_santorini_1", islandId: "isl_santorini", name: "Oia Cliffs", x: -7.5, z: 24.2, mood: 85, level: 2, cooldownUntil: 0, owner: null, defenders: 2 },
+    { id: "v_syros_1", islandId: "isl_syros", name: "Ermoupoli", x: -10.8, z: -12.6, mood: 92, level: 1, cooldownUntil: 0, owner: null, defenders: 2 },
+    { id: "v_crete_1", islandId: "isl_crete", name: "Phaistos Farms", x: 10.5, z: 38.5, mood: 88, level: 3, cooldownUntil: 0, owner: "ai_knossos", defenders: 3 },
+    { id: "v_kos_1", islandId: "isl_kos", name: "Asklepion", x: 43.2, z: 6.4, mood: 86, level: 2, cooldownUntil: 0, owner: null, defenders: 2 },
+    { id: "v_milos_1", islandId: "isl_milos", name: "Plaka Ridge", x: -27.2, z: 25.6, mood: 84, level: 2, cooldownUntil: 0, owner: null, defenders: 2 },
   ];
 
   const aiCities = {
@@ -182,6 +182,14 @@ export function createInitialWorld(now = Date.now()) {
     },
   };
 
+  const villageSpots = [
+    { id: "vspot_delos", islandId: "isl_delos", name: "Delos Meadow", x: -4.6, z: 2.6, claimedBy: null },
+    { id: "vspot_naxos", islandId: "isl_naxos", name: "Naxos Terrace", x: 24.2, z: 3.4, claimedBy: null },
+    { id: "vspot_paros", islandId: "isl_paros", name: "Paros Hollow", x: -18.2, z: 12.4, claimedBy: null },
+    { id: "vspot_syros", islandId: "isl_syros", name: "Syros Slope", x: -8.6, z: -15.4, claimedBy: null },
+    { id: "vspot_mykonos", islandId: "isl_mykonos", name: "Mykonos Field", x: 12.2, z: -19.4, claimedBy: null },
+  ];
+
   const colonySpots = [
     { id: "spot_santorini", islandId: "isl_santorini", name: "Santorini Bay", x: -4.2, z: 27.5, claimedBy: null },
     { id: "spot_chios", islandId: "isl_chios", name: "Chios Harbor", x: -34.2, z: -0.5, claimedBy: null },
@@ -195,6 +203,7 @@ export function createInitialWorld(now = Date.now()) {
     villages,
     aiCities,
     colonySpots,
+    villageSpots,
   };
 }
 

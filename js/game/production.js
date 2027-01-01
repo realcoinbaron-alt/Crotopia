@@ -60,33 +60,47 @@ export function getTotalArmyCount(stateOrCity, category = "land") {
   return total;
 }
 
-export function getPopulationStats(stateOrCity) {
+export function getPopulationStats(stateOrCity, gameState = null) {
   const city = resolveCity(stateOrCity);
   const farmLvl = city.buildings.farm?.level ?? 1;
   const plowBonus = city.researched?.plow ? 80 : 0;
   const max = 60 + farmLvl * 55 + plowBonus;
   let used = 8; // Base townsfolk
+  const breakdown = { townsfolk: 8, buildings: 0, units: 0, queued: 0, landmarks: 0, away: 0 };
 
   for (const id of BUILDING_ORDER) {
     const def = BUILDING_DEFS[id];
     if (!def) continue;
     const lvl = getEffectiveLevel(city, id);
     if (lvl > 0 && def.basePop > 0) {
-      used += Math.round(def.basePop * lvl * 1.15);
+      const add = Math.round(def.basePop * lvl * 1.15);
+      used += add;
+      breakdown.buildings += add;
     }
   }
 
   for (const [unitId, count] of Object.entries(city.units || {})) {
     const def = UNIT_DEFS[unitId];
-    if (def && count > 0) used += def.pop * count;
+    if (def && count > 0) { used += def.pop * count; breakdown.units += def.pop * count; }
   }
 
   for (const q of [...(city.recruitQueue || []), ...(city.navalQueue || [])]) {
     const def = UNIT_DEFS[q.unitId];
-    if (def && q.remaining > 0) used += def.pop * q.remaining;
+    if (def && q.remaining > 0) { used += def.pop * q.remaining; breakdown.queued += def.pop * q.remaining; }
   }
 
-  return { used, max, free: Math.max(0, max - used) };
+  for (const l of city.landmarks || []) {
+    if (l && l.level >= 1) { const add = 4 + l.level; used += add; breakdown.landmarks += add; }
+  }
+  // Troops marching or stationed away still belong to this city's population.
+  for (const mv of gameState?.movements || []) {
+    if (mv.fromCityId !== city.id || mv.kind === "aiAttack") continue;
+    for (const [unitId, count] of Object.entries(mv.units || {})) {
+      const def = UNIT_DEFS[unitId];
+      if (def && count > 0) { used += def.pop * count; breakdown.away += def.pop * count; }
+    }
+  }
+  return { used, max, free: Math.max(0, max - used), breakdown };
 }
 
 export function getProductionRates(stateOrCity, now = Date.now()) {

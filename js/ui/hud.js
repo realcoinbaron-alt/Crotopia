@@ -262,7 +262,7 @@ export function createHud(store, { onOpenSenate, onOpenBarracks, onOpenHarbor, o
     renderMovements(state, now);
     const city = getActiveCity(state);
     const rates = getProductionRates(city);
-    const pop = getPopulationStats(city);
+    const pop = getPopulationStats(city, state);
     const cap = getStorageCap(city);
     const armyCount = getTotalArmyCount(city, "land");
     const navyCount = getTotalArmyCount(city, "naval");
@@ -276,8 +276,10 @@ export function createHud(store, { onOpenSenate, onOpenBarracks, onOpenHarbor, o
     elRateStone.textContent = `+${rates.perMin.stone}/m`;
     elRateSilver.textContent = `+${rates.perMin.silver}/m`;
 
-    elPop.textContent = `${pop.used}/${pop.max}`;
-    elStorage.textContent = `Cap ${cap}`;
+    elPop.textContent = `${pop.free} free`;
+    const pill0 = elPop.closest(".res-pop");
+    if (pill0) pill0.title = populationTip(pop);
+    elStorage.textContent = `${pop.used}/${pop.max} used · Cap ${cap}`;
 
     elArmyFab.textContent = `⚔️ ${armyCount} · ⛵ ${navyCount}`;
 
@@ -317,5 +319,29 @@ export function createHud(store, { onOpenSenate, onOpenBarracks, onOpenHarbor, o
     }
   }
 
+  const pill = document.querySelector(".res-pop");
+  if (pill) {
+    pill.style.cursor = "pointer";
+    pill.addEventListener("click", () => {
+      const existing = document.getElementById("pop-breakdown");
+      if (existing) { existing.remove(); return; }
+      const st = store.getState();
+      const pop = getPopulationStats(getActiveCity(st), st);
+      const b = pop.breakdown || {};
+      const tip = document.createElement("div");
+      tip.id = "pop-breakdown";
+      tip.style.cssText = "position:absolute;top:58px;right:8px;z-index:55;background:#f6ecd4;color:#3b2a17;border:2px solid #b98a3c;border-radius:10px;padding:8px 10px;font-size:12px;max-width:230px;box-shadow:0 4px 14px rgba(0,0,0,.35)";
+      tip.innerHTML = `<strong>Citizens</strong><br>Free: <b>${pop.free}</b> · Used: ${pop.used} / ${pop.max}<br>Townsfolk: ${b.townsfolk || 0}<br>Buildings: ${b.buildings || 0}<br>Troops in city: ${b.units || 0}<br>In training: ${b.queued || 0}<br>Marching / away: ${b.away || 0}<br>Landmarks: ${b.landmarks || 0}<br><small>Upgrade the Farm to house more citizens.</small>`;
+      document.getElementById("game-root").appendChild(tip);
+      setTimeout(() => tip.remove(), 6000);
+    });
+  }
+
   return { render, showToast };
 }
+
+function populationTip(pop) {
+  const b = pop.breakdown || {};
+  return `Free citizens ${pop.free} of ${pop.max}. Used ${pop.used}: townsfolk ${b.townsfolk || 0}, buildings ${b.buildings || 0}, troops ${b.units || 0}, training ${b.queued || 0}, away ${b.away || 0}, landmarks ${b.landmarks || 0}. Farm raises the cap.`;
+}
+

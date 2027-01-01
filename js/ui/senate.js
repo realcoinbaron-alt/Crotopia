@@ -307,7 +307,7 @@ export function createSenateUI(store, { onClose, showToast, onGuideQuest, onSele
     const nextLvl = effLvl + 1;
     const isMax = nextLvl > def.maxLevel;
     const cost = isMax ? null : getUpgradeCost(city, buildingId, nextLvl);
-    const pop = getPopulationStats(city);
+    const pop = getPopulationStats(city, store.getState());
     const req = checkBuildingRequirements(city, buildingId);
     const queueFull = city.buildQueue.length >= MAX_BUILD_QUEUE;
     const affordable =
@@ -397,7 +397,7 @@ export function createSenateUI(store, { onClose, showToast, onGuideQuest, onSele
 
   function renderBarracksView(city, tab, now) {
     const curLvl = city.buildings.barracks?.level ?? 0;
-    const pop = getPopulationStats(city);
+    const pop = getPopulationStats(city, store.getState());
     const totalArmy = getTotalArmyCount(city, "land");
     const queueFull = city.recruitQueue.length >= MAX_RECRUIT_QUEUE;
 
@@ -512,7 +512,7 @@ export function createSenateUI(store, { onClose, showToast, onGuideQuest, onSele
 
   function renderHarborView(city, tab, now) {
     const curLvl = city.buildings.harbor?.level ?? 0;
-    const pop = getPopulationStats(city);
+    const pop = getPopulationStats(city, store.getState());
     const totalNavy = getTotalArmyCount(city, "naval");
     const queueFull = (city.navalQueue?.length || 0) >= MAX_RECRUIT_QUEUE;
 
@@ -667,7 +667,7 @@ export function createSenateUI(store, { onClose, showToast, onGuideQuest, onSele
     const patron = city.god ? GOD_DEFS[city.god] : null;
     const favor = Math.floor(city.favor || 0);
     const rate = getFavorRatePerMin(city);
-    const pop = getPopulationStats(city);
+    const pop = getPopulationStats(city, store.getState());
 
     const godsGrid = GOD_ORDER.map((id) => {
       const g = GOD_DEFS[id];
@@ -1491,7 +1491,7 @@ export function createSenateUI(store, { onClose, showToast, onGuideQuest, onSele
 
   function renderSenateView(city, now) {
     const senateLvl = city.buildings.senate?.level ?? 1;
-    const pop = getPopulationStats(city);
+    const pop = getPopulationStats(city, store.getState());
     const queueFull = city.buildQueue.length >= MAX_BUILD_QUEUE;
 
     const rowsHtml = BUILDING_ORDER.map((id) => {

@@ -732,7 +732,7 @@ export function applyAction(state, action, now = Date.now()) {
       return { ok: false, error: "Not enough resources" };
     }
 
-    const pop = getPopulationStats(city);
+    const pop = getPopulationStats(city, state);
     if (cost.pop > pop.free) {
       return { ok: false, error: "Not enough population — upgrade Farm" };
     }
@@ -804,7 +804,7 @@ export function applyAction(state, action, now = Date.now()) {
     if (!canAfford(city.resources, totalCost)) {
       return { ok: false, error: "Not enough resources" };
     }
-    const pop = getPopulationStats(city);
+    const pop = getPopulationStats(city, state);
     if (totalCost.pop > pop.free) {
       return { ok: false, error: "Not enough free population — upgrade Farm" };
     }
@@ -881,7 +881,7 @@ export function applyAction(state, action, now = Date.now()) {
     if (!canAfford(city.resources, totalCost)) {
       return { ok: false, error: "Not enough resources" };
     }
-    const pop = getPopulationStats(city);
+    const pop = getPopulationStats(city, state);
     if (totalCost.pop > pop.free) {
       return { ok: false, error: "Not enough free population — upgrade Farm" };
     }
@@ -1060,7 +1060,7 @@ export function applyAction(state, action, now = Date.now()) {
     if (!canAfford(city.resources, def.cost)) {
       return { ok: false, error: "Not enough resources" };
     }
-    const pop = getPopulationStats(city);
+    const pop = getPopulationStats(city, state);
     if (def.pop > pop.free) {
       return { ok: false, error: "Not enough free population" };
     }

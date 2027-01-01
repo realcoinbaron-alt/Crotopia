@@ -1,4 +1,5 @@
 import * as THREE from "three";
+import { createUnitModel, pickDominantUnit } from "./units.js";
 import { WONDER_DEFS, WONDER_CONFIG } from "../game/data/wonders.js";
 import { REEF_DEFS } from "../game/world.js";
 import { getRoofIconAtlas, roofIconTile } from "./roof-icons.js";
@@ -929,7 +930,8 @@ export function createWorldMapScene() {
           dash.renderOrder = 4;
           line.add(dash);
         }
-        const icon = mv.isSea ? createMiniShip(new THREE.MeshStandardMaterial({ color })) : createArmyIcon(color);
+        const domUnit = pickDominantUnit(mv.units, mv.isSea);
+        const icon = createUnitModel(domUnit).root;
         const badge = createMoveBadgeSprite(mv, returning);
         const label = makeMoveLabel(movementTitle(mv));
         label.userData.priority = 92;
@@ -953,7 +955,7 @@ export function createWorldMapScene() {
       const ahead = curve.getPoint(THREE.MathUtils.clamp(u + (mv.returning ? -0.03 : 0.03), 0, 1));
       obj.position.set(pos.x, pos.y + 0.12, pos.z);
       obj.rotation.y = Math.atan2(ahead.x - pos.x, ahead.z - pos.z);
-      obj.scale.setScalar(1.45);
+      obj.scale.setScalar(mv.isSea ? 0.65 : 0.85);
       if (badge) badge.position.set(pos.x, pos.y + 1.35, pos.z);
       if (label) {
         const left = Math.max(0, Math.ceil(((end || now) - now) / 1000));

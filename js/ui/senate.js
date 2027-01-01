@@ -28,6 +28,7 @@ import { getAllQuests } from "../game/quests.js";
 import { computeTravelSec } from "../game/combat.js";
 import { computeRankings } from "../game/rankings.js";
 import { WONDER_CONFIG, WONDER_DEFS, getWonderStageCost } from "../game/data/wonders.js";
+import { getUnitThumbnail } from "../render/units.js";
 import { getWonderStandings, canDonateToWonder, getWonderUnlockProgress } from "../game/wonders.js";
 
 function formatDuration(sec) {
@@ -205,6 +206,12 @@ export function createSenateUI(store, { onClose, showToast, onGuideQuest, onSele
     activeMode = { kind: "senate" };
     backdrop.classList.remove("hidden");
     render(store.getState());
+  }
+
+  function unitThumbHtml(unitId, fallbackIcon) {
+    const src = getUnitThumbnail(unitId);
+    if (src) return `<img class="unit-thumb" src="${src}" alt="${unitId}" width="42" height="42">`;
+    return `<span class="unit-thumb-fallback">${fallbackIcon || "⚔️"}</span>`;
   }
 
   function renderCostChips(city, cost, popFree, durationSec = cost.durationSec) {
@@ -413,7 +420,7 @@ export function createSenateUI(store, { onClose, showToast, onGuideQuest, onSele
         <div class="unit-card">
           <div class="unit-card-top">
             <div>
-              <div class="senate-row-name">${u.icon} ${u.name} <span class="senate-row-lvl">(Owned: ${owned})</span></div>
+              <div class="senate-row-name unit-name-row">${unitThumbHtml(id, u.icon)}<span>${u.name} <span class="senate-row-lvl">(Owned: ${owned})</span></span></div>
               <div class="unit-stats-line">
                 <span>ATK ${u.attack} (${u.attackType})</span>
                 <span>DEF B:${u.defense.blunt} S:${u.defense.sharp} D:${u.defense.distance}</span>
@@ -528,7 +535,7 @@ export function createSenateUI(store, { onClose, showToast, onGuideQuest, onSele
         <div class="unit-card">
           <div class="unit-card-top">
             <div>
-              <div class="senate-row-name">${u.icon} ${u.name} <span class="senate-row-lvl">(Fleet: ${owned})</span></div>
+              <div class="senate-row-name unit-name-row">${unitThumbHtml(id, u.icon)}<span>${u.name} <span class="senate-row-lvl">(Fleet: ${owned})</span></span></div>
               <div class="unit-stats-line">
                 <span>ATK ${u.attack} · DEF ${u.defense.naval}</span>
                 <span>SPD ${u.speed}${u.capacity ? ` · Carries ${u.capacity} troops` : ""}</span>

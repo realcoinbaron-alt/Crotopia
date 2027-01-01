@@ -1,4 +1,5 @@
 import * as THREE from "three";
+import { createUnitModel } from "./units.js";
 import { BUILDING_LOCATIONS, getIslandHeight } from "./island.js";
 import { getActiveCity } from "../game/state.js";
 import { roofAnchor } from "./roof-icons.js";
@@ -764,7 +765,7 @@ export function createBuildingsManager(scene) {
   }
 
   function syncFleet(city) {
-    const navalOrder = ["colony_ship", "trireme", "light_ship", "bireme", "fire_ship", "transport"];
+    const navalOrder = ["colony_ship", "trireme", "hydra", "light_ship", "fire_ship", "bireme", "transport"];
     const ships = [];
     for (const kind of navalOrder) {
       const c = city.units?.[kind] || 0;
@@ -779,7 +780,9 @@ export function createBuildingsManager(scene) {
       [-5.2, 23.8, 0.45], [8.5, 22.8, -0.5], [0.2, 28.2, -0.15],
     ];
     ships.forEach((kind, i) => {
-      const mesh = createFleetShipMesh(kind);
+      const rig = createUnitModel(kind);
+      const mesh = rig.root;
+      mesh.scale.setScalar(kind === "hydra" ? 1.55 : 1.35);
       const [sx, sz, rot] = spots[i];
       mesh.position.set(sx, 0.06, sz);
       mesh.rotation.y = rot;

@@ -1161,3 +1161,7 @@ html, body {
   color: inherit;
   font: inherit;
 }
+
+.unit-name-row { display: flex; align-items: center; gap: 8px; }
+.unit-thumb { width: 42px; height: 42px; border-radius: 10px; background: radial-gradient(circle at 50% 35%, #2b4c72, #102136); border: 1px solid rgba(232,185,66,0.45); object-fit: contain; flex: 0 0 42px; }
+.unit-thumb-fallback { display: inline-flex; align-items: center; justify-content: center; width: 42px; height: 42px; border-radius: 10px; background: rgba(16,33,54,0.6); font-size: 20px; }

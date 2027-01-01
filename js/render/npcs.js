@@ -1,6 +1,7 @@
 import * as THREE from "three";
 import { BUILDING_LOCATIONS, getIslandHeight } from "./island.js";
 import { getTotalArmyCount } from "../game/production.js";
+import { createUnitModel, animateUnitModel } from "./units.js";
 import { getActiveCity } from "../game/state.js";
 
 const MAT = {
@@ -150,28 +151,31 @@ export function createNPCsManager(scene) {
     return { x: 0, z: 2 };
   }
 
-  function spawnSoldier(startX, startZ) {
-    const rig = createSoldierMesh();
+  let lastPatrolSig = "";
+  const PATROL_ORDER = ["hoplite", "swordsman", "archer", "slinger", "horseman", "chariot", "catapult", "minotaur", "pegasus", "harpy", "cerberus"];
+
+  function spawnSoldier(startX, startZ, unitId = "hoplite") {
+    const rig = createUnitModel(unitId);
     const y = getIslandHeight(startX, startZ);
     rig.root.position.set(startX, y, startZ);
+    if (unitId === "catapult" || unitId === "chariot") rig.root.scale.setScalar(0.88);
     root.add(rig.root);
-
     soldiers.push({
+      unitId,
       rig,
       x: startX,
       z: startZ,
       target: pickPatrolTarget(),
-      speed: 1.5 + Math.random() * 0.55,
+      speed: (unitId === "horseman" || unitId === "chariot" || unitId === "pegasus") ? 2.4 : unitId === "catapult" ? 0.9 : (1.45 + Math.random() * 0.5),
       waitTimer: Math.random() * 1.5,
       phase: Math.random() * Math.PI * 2,
     });
   }
 
   // Spawn initial town guard soldiers
-  spawnSoldier(-2.5, 2.5);
-  spawnSoldier(3.5, 1.5);
-  spawnSoldier(-4.2, 6.2);
-
+  spawnSoldier(-2.5, 2.5, "hoplite");
+  spawnSoldier(3.5, 1.5, "hoplite");
+  spawnSoldier(-4.2, 6.2, "hoplite");
   // Farmer near the large wheat fields
   const farmerLoc = { x: BUILDING_LOCATIONS.farm.x + 2.8, z: BUILDING_LOCATIONS.farm.z + 2.6 };
   const farmerRig = createFarmerMesh();
@@ -213,30 +217,55 @@ export function createNPCsManager(scene) {
     phase: 2.5,
   });
 
+  function buildPatrolRoster(city) {
+    const units = city.units || {};
+    const entries = PATROL_ORDER.map((id) => ({ id, count: units[id] || 0 })).filter((e) => e.count > 0);
+    const total = entries.reduce((sum, e) => sum + e.count, 0);
+    if (total <= 0) return [];
+    const desired = Math.min(12, Math.max(1, total <= 6 ? total : 6 + Math.floor((total - 6) / 3)));
+    const out = [];
+    // Guarantee at least one of each owned unit type up to desired cap
+    for (const e of entries) {
+      if (out.length < desired) out.push(e.id);
+    }
+    // Fill remaining slots proportionally to army composition
+    while (out.length < desired) {
+      let best = entries[0];
+      let bestScore = -1;
+      for (const e of entries) {
+        const cur = out.filter((x) => x === e.id).length;
+        const score = e.count / (cur + 1);
+        if (score > bestScore) { bestScore = score; best = e; }
+      }
+      out.push(best.id);
+    }
+    return out;
+  }
+
   function sync(state) {
     const city = getActiveCity(state);
-    const army = getTotalArmyCount(city, "land");
-    // Reflect army size visibly on the island (1..12 patrolling Hoplites, capped for mobile FPS)
-    const desired = army <= 0 ? 0 : Math.min(12, Math.max(1, army <= 6 ? army : 6 + Math.floor((army - 6) / 3)));
-    while (soldiers.length < desired) {
-      const bx = BUILDING_LOCATIONS.barracks.x + (Math.random() - 0.5) * 4;
-      const bz = BUILDING_LOCATIONS.barracks.z + 2.2;
-      spawnSoldier(bx, bz);
-    }
-    while (soldiers.length > desired) {
+    const roster = buildPatrolRoster(city);
+    const sig = roster.join(",");
+    if (sig === lastPatrolSig) return;
+    lastPatrolSig = sig;
+    while (soldiers.length > 0) {
       const removed = soldiers.pop();
       root.remove(removed.rig.root);
     }
+    for (let i = 0; i < roster.length; i++) {
+      const angle = (i / Math.max(1, roster.length)) * Math.PI * 2;
+      const bx = BUILDING_LOCATIONS.barracks.x + Math.cos(angle) * 2.4;
+      const bz = BUILDING_LOCATIONS.barracks.z + 2.2 + Math.sin(angle) * 1.8;
+      spawnSoldier(bx, bz, roster[i]);
+    }
   }
-
   function update(dt) {
     // Update random-walking Hoplite soldiers
     for (const s of soldiers) {
       if (s.waitTimer > 0) {
         s.waitTimer -= dt;
-        s.rig.leftLeg.rotation.x *= 0.85;
-        s.rig.rightLeg.rotation.x *= 0.85;
-        s.rig.rightArmPivot.rotation.x *= 0.85;
+        s.phase += dt * 3.0;
+        animateUnitModel(s.rig, s.phase, false);
         continue;
       }
 
@@ -263,10 +292,7 @@ export function createNPCsManager(scene) {
       s.rig.root.rotation.y += diff * Math.min(1, dt * 7);
 
       s.phase += dt * 7.5;
-      const swing = Math.sin(s.phase) * 0.55;
-      s.rig.leftLeg.rotation.x = swing;
-      s.rig.rightLeg.rotation.x = -swing;
-      s.rig.rightArmPivot.rotation.x = swing * 0.35;
+      animateUnitModel(s.rig, s.phase, true);
     }
 
     // Update working NPCs

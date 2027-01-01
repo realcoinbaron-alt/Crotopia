@@ -4,6 +4,8 @@
  */
 
 import { BUILDING_DEFS, BUILDING_ORDER } from "./data/buildings.js";
+import { landmarkLevel } from "./landmarks.js";
+import { LANDMARK_DEFS } from "./data/landmarks.js";
 import { LAND_UNIT_ORDER, NAVAL_UNIT_ORDER, UNIT_DEFS } from "./data/units.js";
 import { RESEARCH_DEFS, RESEARCH_ORDER } from "./data/research.js";
 import { GOD_DEFS, GOD_ORDER, MYTH_UNIT_DEFS, MYTH_UNIT_ORDER } from "./data/gods.js";
@@ -42,7 +44,8 @@ export function getStorageCap(stateOrCity) {
   const farmLvl = city.buildings.farm?.level ?? 1;
   const warehouseLvl = city.buildings.warehouse?.level ?? 0;
   const ceramicsBonus = city.researched?.ceramics ? 1500 : 0;
-  return 1000 + senateLvl * 450 + farmLvl * 180 + warehouseLvl * 1200 + ceramicsBonus;
+  const treasuryBonus = landmarkLevel(city, "treasury") * LANDMARK_DEFS.treasury.effects.storagePerLevel;
+  return 1000 + senateLvl * 450 + farmLvl * 180 + warehouseLvl * 1200 + ceramicsBonus + treasuryBonus;
 }
 
 export function getTotalArmyCount(stateOrCity, category = "land") {
@@ -95,7 +98,8 @@ export function getProductionRates(stateOrCity, now = Date.now()) {
   const senateLvl = city.buildings.senate?.level ?? 1;
 
   const happyMult = city.activeBuffs?.happiness > now ? 1.5 : 1;
-  const templeMult = (1 + templeLvl * TEMPLE_BONUS_PER_LEVEL) * happyMult;
+  const monumentMult = 1 + (city.monumentBonus || 0);
+  const templeMult = (1 + templeLvl * TEMPLE_BONUS_PER_LEVEL) * happyMult * monumentMult;
 
   const baseWood = 6 + senateLvl * 2;
   const baseStone = 5 + senateLvl * 2;
@@ -105,11 +109,13 @@ export function getProductionRates(stateOrCity, now = Date.now()) {
     (baseWood + (timberLvl > 0 ? 18 * Math.pow(timberLvl, 1.65) : 0)) * templeMult;
   const stonePerMin =
     (baseStone + (quarryLvl > 0 ? 16 * Math.pow(quarryLvl, 1.65) : 0)) * templeMult;
+  const treasuryMult = 1 + landmarkLevel(city, "treasury") * LANDMARK_DEFS.treasury.effects.silverPerLevel;
   const silverPerMin =
     (baseSilver +
       (harborLvl > 0 ? 15 * Math.pow(harborLvl, 1.55) : 0) +
       3 * Math.pow(quarryLvl, 1.35)) *
-    templeMult;
+    templeMult *
+    treasuryMult;
 
   return {
     perMin: {
@@ -196,7 +202,7 @@ export function checkBuildingRequirements(stateOrCity, buildingId) {
 export function getResearchPoints(stateOrCity) {
   const city = resolveCity(stateOrCity);
   const acadLvl = city.buildings.academy?.level ?? 0;
-  const total = acadLvl * 4;
+  const total = acadLvl * 4 + landmarkLevel(city, "library") * LANDMARK_DEFS.library.effects.researchPointsPerLevel;
   let spent = 0;
   for (const [techId, done] of Object.entries(city.researched || {})) {
     if (done && RESEARCH_DEFS[techId]) spent += RESEARCH_DEFS[techId].rpCost;
@@ -228,7 +234,8 @@ export function getFavorRatePerMin(stateOrCity) {
   if (!city.god) return 0;
   const templeLvl = city.buildings.temple?.level ?? 0;
   if (templeLvl <= 0) return 0;
-  return Math.round(8 * Math.sqrt(templeLvl) * 10) / 10;
+  const oracleMult = 1 + landmarkLevel(city, "oracle") * LANDMARK_DEFS.oracle.effects.favorPerLevel;
+  return Math.round(8 * Math.sqrt(templeLvl) * oracleMult * 10) / 10;
 }
 
 export function applyProduction(city, dtSec, now = Date.now()) {

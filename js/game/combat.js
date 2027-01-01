@@ -47,7 +47,8 @@ function applyProportionalLosses(units, lossRatio, category) {
  * Resolves a battle between attackerUnits and a defender city/AI city.
  * Mutates defender units/resources/wallLevel and returns a structured Battle Report.
  */
-export function resolveBattle(state, { attackerName, attackerCity, attackerUnits, defender, defenderName, isSea, now }) {
+export function resolveBattle(state, { attackerName, attackerCity, attackerUnits, defender, defenderName, isSea, now, defenderMods }) {
+  const mods = defenderMods || {};
   const luckPct = Math.round((nextRandom(state) * 24 - 12)); // -12% to +12% deterministic
   const luckMult = 1 + luckPct / 100;
 
@@ -66,7 +67,7 @@ export function resolveBattle(state, { attackerName, attackerCity, attackerUnits
       if (c > 0 && UNIT_DEFS[id]?.category === "naval") navAtk += UNIT_DEFS[id].attack * c * windMult;
     }
     for (const [id, c] of Object.entries(curDef)) {
-      if (c > 0 && UNIT_DEFS[id]?.category === "naval") navDef += (UNIT_DEFS[id].defense?.naval || 0) * c;
+      if (c > 0 && UNIT_DEFS[id]?.category === "naval") navDef += (UNIT_DEFS[id].defense?.naval || 0) * c * (mods.shipDefenseMult || 1);
     }
 
     if (navDef > 0) {
@@ -130,13 +131,13 @@ export function resolveBattle(state, { attackerName, attackerCity, attackerUnits
     const wallLvl = defender.wallLevel ?? defender.buildings?.wall?.level ?? 0;
     const towerLvl = defender.buildings?.tower?.level ?? 0;
     const defMult = 1 + wallLvl * 0.04 + towerLvl * 0.1;
-    const totalDef = (baseDef + wallLvl * 10) * defMult;
+    const totalDef = (baseDef + wallLvl * 10) * defMult * (mods.defenseMult || 1);
 
     if (totalAtk > totalDef) {
       attackerWon = true;
       const lossRatio = totalDef <= 0 ? 0 : Math.pow(totalDef / Math.max(1, totalAtk), 1.25);
       const resA = applyProportionalLosses(curAtt, lossRatio, "land");
-      const resD = applyProportionalLosses(curDef, 1, "land");
+      const resD = applyProportionalLosses(curDef, 1 - (mods.moraleLossReduction || 0), "land");
       curAtt = resA.survivors;
       curDef = resD.survivors;
       landLossesAtt = resA.losses;
@@ -156,10 +157,14 @@ export function resolveBattle(state, { attackerName, attackerCity, attackerUnits
         if (c > 0 && UNIT_DEFS[id]?.loot) cap += UNIT_DEFS[id].loot * c * bootyMult;
       }
       cap = Math.round(cap);
+      const prot = mods.lootProtection || 0;
       const safe = (defender.buildings?.warehouse?.level ?? 0) * 100;
-      const availW = Math.max(0, Math.floor((defender.resources?.wood || 0) - safe));
-      const availS = Math.max(0, Math.floor((defender.resources?.stone || 0) - safe));
-      const availG = Math.max(0, Math.floor((defender.resources?.silver || 0) - safe));
+      const safeW = safe + Math.floor((defender.resources?.wood || 0) * prot);
+      const safeS = safe + Math.floor((defender.resources?.stone || 0) * prot);
+      const safeG = safe + Math.floor((defender.resources?.silver || 0) * prot);
+      const availW = Math.max(0, Math.floor((defender.resources?.wood || 0) - safeW));
+      const availS = Math.max(0, Math.floor((defender.resources?.stone || 0) - safeS));
+      const availG = Math.max(0, Math.floor((defender.resources?.silver || 0) - safeG));
       const each = Math.floor(cap / 3);
       loot.wood = Math.min(availW, each);
       loot.stone = Math.min(availS, each);

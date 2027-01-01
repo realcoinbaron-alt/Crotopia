@@ -1,3 +1,4 @@
+import { landmarkTravelSec, landmarkDefenseMods } from "../js/game/landmarks.js";
 import { buildServerRankings } from "../js/game/rankings.js";
 import { createInitialWondersState, donateToWonder, migrateWonders } from "../js/game/wonders.js";
 /**
@@ -383,6 +384,7 @@ function tickPvpMovements(now) {
           defenderName: `${mv.toName} (${mv.toPlayer})`,
           isSea: mv.isSea,
           now,
+          defenderMods: landmarkDefenseMods(defEntry.city),
         });
         // Apply surviving defender units back to defender city (and clear lost support)
         defEntry.city.units = defenderProxy.units;
@@ -470,7 +472,7 @@ function handlePlayerAction(pName, action, now) {
         return { ok: false, error: "Not enough Transport Boats for sea crossing" };
       }
       for (const [u, c] of Object.entries(sent)) city.units[u] -= c;
-      const travelSec = Math.min(action.fastTestSec || 999, computeTravelSec(city, pvpTarget.city, sent));
+      const travelSec = Math.min(action.fastTestSec || 999, landmarkTravelSec(city, sent, computeTravelSec(city, pvpTarget.city, sent), isSea));
       const mv = {
         id: `pmv_${now}_${Math.floor(Math.random() * 999)}`,
         kind: action.type === "sendSupport" ? "pvpSupport" : "pvpAttack",

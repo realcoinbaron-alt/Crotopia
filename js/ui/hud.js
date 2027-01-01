@@ -1,3 +1,4 @@
+import { incomingVisible } from "../game/landmarks.js";
 import {
   BUILDING_DEFS,
   UNIT_DEFS,
@@ -219,7 +220,7 @@ export function createHud(store, { onOpenSenate, onOpenBarracks, onOpenHarbor, o
   }
 
   function renderMovements(state, now = Date.now()) {
-    const list = state.movements || [];
+    const list = (state.movements || []).filter((mv) => incomingVisible(mv, state.cities[mv.toCityId] || getActiveCity(state), now));
     elMoveFab.textContent = list.length ? `🚩 ${list.length}` : "🚩";
     if (movePanel.classList.contains("hidden")) return;
     if (!list.length) {

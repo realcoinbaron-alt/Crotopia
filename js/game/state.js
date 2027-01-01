@@ -5,6 +5,8 @@ import { createInitialWondersState, donateToWonder, tickWonders, migrateWonders,
  */
 
 import { BUILDING_DEFS, BUILDING_ORDER } from "./data/buildings.js";
+import { landmarkTravelSec, landmarkDefenseMods, ensureLandmarks, tickLandmarks, startLandmark, upgradeLandmark, demolishLandmark, holdFestival, landmarkLevel, bestLandmarkLevel } from "./landmarks.js";
+import { LANDMARK_DEFS } from "./data/landmarks.js";
 import { UNIT_DEFS, createEmptyUnits } from "./data/units.js";
 import { RESEARCH_DEFS } from "./data/research.js";
 import { GOD_DEFS, MYTH_UNIT_DEFS, findSpell } from "./data/gods.js";
@@ -32,7 +34,7 @@ import { REPUTATION_FROM_KILLS } from "./data/reputation.js";
 
 export const STORAGE_KEY = "crotopia_state";
 export const LEGACY_STORAGE_KEY = "grepolis_polis_state_v1";
-export const STATE_VERSION = 16;
+export const STATE_VERSION = 17;
 export const MAX_BUILD_QUEUE = 2;
 export const MAX_RECRUIT_QUEUE = 4;
 
@@ -67,6 +69,9 @@ export function createCityState(id = "city_1", name = "Crotopia", coords = { isl
     god: null,
     favor: 0,
     activeBuffs: {},
+    landmarks: [null, null],
+    landmarkCooldownUntil: 0,
+    festivalReadyAt: 0,
   };
 }
 
@@ -179,6 +184,7 @@ export function migrate(raw, now = Date.now()) {
         city.buildings[bId] = { level: BUILDING_DEFS[bId].startLevel };
       }
     }
+    ensureLandmarks(city);
     city.buildQueue = Array.isArray(city.buildQueue) ? city.buildQueue : [];
     city.units = { ...createEmptyUnits(), ...(city.units || {}) };
     city.recruitQueue = Array.isArray(city.recruitQueue) ? city.recruitQueue : [];
@@ -320,7 +326,9 @@ export function tickState(state, now = Date.now(), options = {}) {
   const completedResearch = [];
   const newReports = [];
 
+  const monumentBonus = bestLandmarkLevel(state, "monument") * LANDMARK_DEFS.monument.effects.allianceProductionPerLevel + (Number(options.allianceMonumentBonus) || 0);
   for (const city of Object.values(state.cities)) {
+    city.monumentBonus = monumentBonus;
     applyProduction(city, dt, now);
 
     // Process research queue
@@ -329,6 +337,8 @@ export function tickState(state, now = Date.now(), options = {}) {
       city.researched[done.techId] = true;
       completedResearch.push({ cityId: city.id, ...done });
     }
+
+    for (const done of tickLandmarks(city, now)) completedBuilds.push({ cityId: city.id, buildingId: "landmark:" + done.landmarkId, targetLevel: done.level, landmark: true });
 
     // Process build queue
     while (city.buildQueue.length > 0 && city.buildQueue[0].finishesAt <= now) {
@@ -368,7 +378,7 @@ export function tickState(state, now = Date.now(), options = {}) {
         state.stats = state.stats || {};
         state.stats.villageUpgrades = (state.stats.villageUpgrades || 0) + 1;
       }
-      const moodRate = getVillageLevelDef(v.level).moodPerMin;
+      const moodRate = getVillageLevelDef(v.level).moodPerMin * (1 + bestLandmarkLevel(state, "theater") * LANDMARK_DEFS.theater.effects.moodRecoveryPerLevel);
       if (v.mood < 100) {
         v.mood = Math.min(100, v.mood + (moodRate / 60) * dt);
       }
@@ -558,6 +568,7 @@ export function tickState(state, now = Date.now(), options = {}) {
             defenderName: defender.name,
             isSea: mv.isSea,
             now,
+            defenderMods: landmarkDefenseMods(defender),
           });
           awardBattleReputation(rep, null, state);
           state.reports.unshift(rep);
@@ -615,7 +626,8 @@ function fallenPopulation(report, side) {
 function grantReputation(state, amount) {
   if (!state || !(amount > 0)) return 0;
   const before = Math.max(0, Number(state.reputation) || 0);
-  const gained = Math.round(amount * 10) / 10;
+  const monumentMult = 1 + bestLandmarkLevel(state, "monument") * LANDMARK_DEFS.monument.effects.reputationPerLevel;
+  const gained = Math.round(amount * monumentMult * 10) / 10;
   state.reputation = Math.round((before + gained) * 10) / 10;
   return gained;
 }
@@ -801,7 +813,7 @@ export function applyAction(state, action, now = Date.now()) {
     city.resources.stone -= totalCost.stone;
     city.resources.silver -= totalCost.silver;
 
-    const unitTimeSec = getRecruitTimeSec(city, unitId, now);
+    const unitTimeSec = Math.max(1, Math.round(getRecruitTimeSec(city, unitId, now) / (1 + landmarkLevel(city, "war_college") * LANDMARK_DEFS.war_college.effects.trainSpeedPerLevel)));
     const lastFinish =
       city.recruitQueue.length > 0
         ? city.recruitQueue[city.recruitQueue.length - 1].finishesAt
@@ -877,7 +889,7 @@ export function applyAction(state, action, now = Date.now()) {
     city.resources.stone -= totalCost.stone;
     city.resources.silver -= totalCost.silver;
 
-    const unitTimeSec = getShipTimeSec(city, unitId, now);
+    const unitTimeSec = Math.max(1, Math.round(getShipTimeSec(city, unitId, now) / (1 + landmarkLevel(city, "war_college") * LANDMARK_DEFS.war_college.effects.trainSpeedPerLevel)));
     const lastFinish =
       city.navalQueue.length > 0
         ? city.navalQueue[city.navalQueue.length - 1].finishesAt
@@ -968,8 +980,14 @@ export function applyAction(state, action, now = Date.now()) {
         ? city.researchQueue[city.researchQueue.length - 1].finishesAt
         : now;
     const startedAt = Math.max(now, lastFinish);
-    const finishesAt = startedAt + def.durationSec * 1000;
-    const entry = { techId, startedAt, finishesAt, durationSec: def.durationSec };
+    const militaryTech = ["slinger_tactics", "phalanx", "booty", "conquest", "shipwright"].includes(techId);
+    const researchMult =
+      1 +
+      landmarkLevel(city, "library") * LANDMARK_DEFS.library.effects.researchSpeedPerLevel +
+      (militaryTech ? landmarkLevel(city, "war_college") * LANDMARK_DEFS.war_college.effects.militaryResearchPerLevel : 0);
+    const researchSec = Math.max(3, Math.round(def.durationSec / researchMult));
+    const finishesAt = startedAt + researchSec * 1000;
+    const entry = { techId, startedAt, finishesAt, durationSec: researchSec };
     city.researchQueue.push(entry);
     return { ok: true, entry };
   }
@@ -994,10 +1012,11 @@ export function applyAction(state, action, now = Date.now()) {
       return { ok: false, error: `Must worship ${found.god.name}` };
     }
     const sp = found.spell;
-    if ((city.favor || 0) < sp.favorCost) {
-      return { ok: false, error: `Need ${sp.favorCost} Favor` };
+    const spellCost = Math.max(1, Math.round(sp.favorCost * (1 - landmarkLevel(city, "oracle") * LANDMARK_DEFS.oracle.effects.spellDiscountPerLevel)));
+    if ((city.favor || 0) < spellCost) {
+      return { ok: false, error: `Need ${spellCost} Favor` };
     }
-    city.favor -= sp.favorCost;
+    city.favor -= spellCost;
     const cap = getStorageCap(city);
     const eff = sp.effect;
     if (eff.kind === "grantRes") {
@@ -1034,8 +1053,9 @@ export function applyAction(state, action, now = Date.now()) {
     if ((city.buildings.temple?.level ?? 0) < def.minTemple) {
       return { ok: false, error: `Requires Temple Lv. ${def.minTemple}` };
     }
-    if ((city.favor || 0) < def.favorCost) {
-      return { ok: false, error: `Need ${def.favorCost} Favor` };
+    const mythFavorCost = Math.max(1, Math.round(def.favorCost * (1 - landmarkLevel(city, "oracle") * LANDMARK_DEFS.oracle.effects.spellDiscountPerLevel)));
+    if ((city.favor || 0) < mythFavorCost) {
+      return { ok: false, error: `Need ${mythFavorCost} Favor` };
     }
     if (!canAfford(city.resources, def.cost)) {
       return { ok: false, error: "Not enough resources" };
@@ -1048,7 +1068,7 @@ export function applyAction(state, action, now = Date.now()) {
     if (queue.length >= MAX_RECRUIT_QUEUE) {
       return { ok: false, error: "Training queue full" };
     }
-    city.favor -= def.favorCost;
+    city.favor -= mythFavorCost;
     city.resources.wood -= def.cost.wood;
     city.resources.stone -= def.cost.stone;
     city.resources.silver -= def.cost.silver;
@@ -1116,7 +1136,7 @@ export function applyAction(state, action, now = Date.now()) {
     for (const [id, c] of Object.entries(sent)) city.units[id] -= c;
 
     // Fast home-island raid travel time (6..14s) so the player watches troops march & return
-    const travelSec = Math.max(6, Math.min(14, computeTravelSec(city, v, sent)));
+    const travelSec = Math.max(6, Math.min(14, landmarkTravelSec(city, sent, computeTravelSec(city, v, sent), v.islandId && v.islandId !== city.islandId)));
     const mv = {
       id: `mv_vraid_${now}_${randomInt(state, 100, 999)}`,
       kind: "villageRaid",
@@ -1263,7 +1283,7 @@ export function applyAction(state, action, now = Date.now()) {
     if (amount <= 0 || city.resources[give] < amount) {
       return { ok: false, error: `Not enough ${give}` };
     }
-    const received = Math.round(amount * getVillageLevelDef(v.level).tradeRatio);
+    const received = Math.round(amount * getVillageLevelDef(v.level).tradeRatio * (1 + landmarkLevel(city, "harbor_beacon") * LANDMARK_DEFS.harbor_beacon.effects.tradeBonusPerLevel));
     const cap = getStorageCap(city);
     city.resources[give] -= amount;
     city.resources[receive] = Math.min(cap, city.resources[receive] + received);
@@ -1305,7 +1325,7 @@ export function applyAction(state, action, now = Date.now()) {
     for (const [id, c] of Object.entries(sent)) {
       city.units[id] -= c;
     }
-    const travelSec = computeTravelSec(city, target, sent);
+    const travelSec = landmarkTravelSec(city, sent, computeTravelSec(city, target, sent), target.islandId !== city.islandId);
     const mv = {
       id: `mv_${now}_${randomInt(state, 100, 999)}`,
       kind: "attack",
@@ -1337,7 +1357,7 @@ export function applyAction(state, action, now = Date.now()) {
     if (!spot || spot.claimedBy) return { ok: false, error: "Colony spot unavailable" };
     if ((city.units.colony_ship || 0) < 1) return { ok: false, error: "Requires 1 Colony Ship in Harbor" };
     city.units.colony_ship -= 1;
-    const travelSec = computeTravelSec(city, spot, { colony_ship: 1 });
+    const travelSec = landmarkTravelSec(city, { colony_ship: 1 }, computeTravelSec(city, spot, { colony_ship: 1 }), true);
     const mv = {
       id: `mv_found_${now}`,
       kind: "foundCity",
@@ -1370,7 +1390,7 @@ export function applyAction(state, action, now = Date.now()) {
       }
     }
     for (const [id, c] of Object.entries(sent)) city.units[id] -= c;
-    const travelSec = computeTravelSec(city, target, sent);
+    const travelSec = landmarkTravelSec(city, sent, computeTravelSec(city, target, sent), target.islandId !== city.islandId);
     const mv = {
       id: `mv_conq_${now}`,
       kind: "conquest",
@@ -1415,7 +1435,7 @@ export function applyAction(state, action, now = Date.now()) {
       }
     }
     for (const [id, c] of Object.entries(sent)) city.units[id] -= c;
-    const travelSec = computeTravelSec(city, target, sent);
+    const travelSec = landmarkTravelSec(city, sent, computeTravelSec(city, target, sent), target.islandId !== city.islandId);
     const mv = {
       id: `mv_sup_${now}_${randomInt(state, 100, 999)}`,
       kind: "support",
@@ -1443,7 +1463,7 @@ export function applyAction(state, action, now = Date.now()) {
       state.world?.aiCities?.[sup.targetId] ||
       state.world?.playerCities?.[sup.targetId] ||
       { x: 0, z: 0 };
-    const travelSec = computeTravelSec(origin, target, sup.units);
+    const travelSec = landmarkTravelSec(origin, sup.units, computeTravelSec(origin, target, sup.units), target.islandId !== origin.islandId);
     const mv = {
       id: `mv_rec_${now}_${randomInt(state, 100, 999)}`,
       kind: "support",
@@ -1563,6 +1583,19 @@ export function applyAction(state, action, now = Date.now()) {
     city.resources.stone = Math.min(cap, city.resources.stone + def.reward.stone);
     city.resources.silver = Math.min(cap, city.resources.silver + def.reward.silver);
     return { ok: true, reward: def.reward };
+  }
+
+  if (action.type === "buildLandmark") {
+    return startLandmark(state, city, Number(action.slot), action.landmarkId, now);
+  }
+  if (action.type === "upgradeLandmark") {
+    return upgradeLandmark(city, Number(action.slot), now);
+  }
+  if (action.type === "demolishLandmark") {
+    return demolishLandmark(city, Number(action.slot), now);
+  }
+  if (action.type === "holdFestival") {
+    return holdFestival(state, city, now, controlsVillage);
   }
 
   if (action.type === "reset") {

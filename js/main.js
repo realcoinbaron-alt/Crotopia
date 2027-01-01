@@ -1,5 +1,5 @@
 import * as THREE from "three";
-import { createGameStore } from "./game/state.js";
+import { createGameStore, getActiveCity } from "./game/state.js";
 import { createWonderDebugState, isWonderDebugRequested, DEBUG_WONDERS_STORAGE_KEY } from "./game/debug-wonders.js";
 import { BUILDING_DEFS, RESEARCH_DEFS, UNIT_DEFS } from "./game/production.js";
 import { createIslandScene } from "./render/island.js";
@@ -12,6 +12,9 @@ import { QUEST_DEFS } from "./game/quests.js";
 import { createCameraController } from "./controls/camera.js";
 import { createHud } from "./ui/hud.js";
 import { createSenateUI } from "./ui/senate.js";
+import { createLandmarkUI } from "./ui/landmarks.js";
+import { createLandmarkRenderer } from "./render/landmarks.js";
+import { incomingVisible } from "./game/landmarks.js";
 import { createNetClient } from "./net/client.js";
 import { createAudioEngine } from "./audio/sound.js";
 import { maybeShowTutorial } from "./ui/tutorial.js";
@@ -56,6 +59,8 @@ function boot() {
 
   // 4. World renderers
   const island = createIslandScene(scene);
+  const landmarkRenderer = createLandmarkRenderer(scene);
+  const landmarkUI = createLandmarkUI(store, { showToast: (m) => hud.showToast(m) });
   const buildings = createBuildingsManager(scene, {
     onEraChange: ({ id, level, era }) => {
       const name = BUILDING_DEFS[id]?.name || id;
@@ -266,6 +271,18 @@ function boot() {
       }
       return;
     }
+    if (viewMode === "city") {
+      const lmHits = raycaster.intersectObjects(landmarkRenderer.getInteractiveMeshes(), true);
+      if (lmHits.length > 0) {
+        let o = lmHits[0].object;
+        while (o && o.userData.landmarkSlot === undefined) o = o.parent;
+        if (o) {
+          audio.playTap();
+          landmarkUI.openSlot(o.userData.landmarkSlot);
+          return;
+        }
+      }
+    }
     // The camera-facing emblem is the topmost visual target.
     const emblem = roofIcons.pick(clientX - rect.left, clientY - rect.top);
     if (emblem) {
@@ -303,6 +320,7 @@ function boot() {
   // Sync initial visuals & HUD from state
   const initialState = store.getState();
   buildings.sync(initialState);
+  landmarkRenderer.sync(initialState, getActiveCity(initialState));
   npcs.sync(initialState);
   homeVillages.sync(initialState);
   worldMap.sync(initialState);
@@ -311,6 +329,7 @@ function boot() {
   // React to state milestones (completed upgrades, quest unlocks, actions)
   store.subscribe((state, event) => {
     buildings.sync(state);
+    landmarkRenderer.sync(state, getActiveCity(state));
     npcs.sync(state);
     homeVillages.sync(state);
     worldMap.sync(state);
@@ -399,6 +418,8 @@ function boot() {
       buildings.setSelected(id);
       senateUI.openBuilding(id);
     },
+    openLandmark: (i) => landmarkUI.openSlot(i),
+    landmarkRenderer,
     openSenate: () => {
       buildings.setSelected("senate");
       senateUI.openSenate();

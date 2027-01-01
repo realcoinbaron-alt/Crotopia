@@ -1,4 +1,30 @@
 import * as THREE from "three";
+import { LANDMARK_DEFS } from "../game/data/landmarks.js";
+
+function makeLandmarkBadge(lms) {
+  const c = document.createElement("canvas");
+  c.width = 128 * lms.length; c.height = 128;
+  const ctx = c.getContext("2d");
+  lms.forEach((l, i) => {
+    ctx.beginPath();
+    ctx.arc(64 + i * 128, 64, 56, 0, Math.PI * 2);
+    ctx.fillStyle = "#f4e3b2";
+    ctx.fill();
+    ctx.lineWidth = 8;
+    ctx.strokeStyle = "#b8862f";
+    ctx.stroke();
+    ctx.font = "64px serif";
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.fillText(LANDMARK_DEFS[l.id]?.icon || "🏛️", 64 + i * 128, 70);
+  });
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: tex, depthTest: false }));
+  sp.scale.set(1.6 * lms.length, 1.6, 1);
+  sp.renderOrder = 20;
+  return sp;
+}
 import { createUnitModel, pickDominantUnit } from "./units.js";
 import { WONDER_DEFS, WONDER_CONFIG } from "../game/data/wonders.js";
 import { REEF_DEFS } from "../game/world.js";
@@ -992,6 +1018,8 @@ export function createWorldMapScene() {
     buildStaticArchipelago(world);
 
     const sig =
+      Object.values(state.cities).map((c) => (c.landmarks || []).map((l) => (l ? l.id + l.level : "")).join("/")).join(",") +
+      "|" +
       Object.keys(state.cities).join(",") +
       "|" +
       Object.keys(world.aiCities || {}).join(",") +
@@ -1030,6 +1058,12 @@ export function createWorldMapScene() {
       const pts = Object.values(city.buildings || {}).reduce((s, b) => s + (b.level || 0) * 60, 0);
       const model = createMiniCityModel(MAT.player, pts, city.buildings?.wall?.level ?? 0);
       addCityMarker(world, "playerCity", city.id, city.x ?? -1.5, city.z ?? 1.2, model, city.name, `You · ${pts} pts`, "#e8b942");
+      const lms = (city.landmarks || []).filter((l) => l && l.level >= 1);
+      if (lms.length) {
+        const badge = makeLandmarkBadge(lms);
+        badge.position.set(city.x ?? -1.5, 4.2, (city.z ?? 1.2));
+        markersGroup.add(badge);
+      }
     }
 
     // Rival human player cities (Royal Purple or Ally Blue)

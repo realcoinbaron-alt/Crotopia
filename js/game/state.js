@@ -1174,7 +1174,7 @@ export function applyAction(state, action, now = Date.now()) {
     for (const [id, c] of Object.entries(sent)) city.units[id] -= c;
 
     // Fast home-island raid travel time (6..14s) so the player watches troops march & return
-    const travelSec = Math.max(6, Math.min(14, landmarkTravelSec(city, sent, computeTravelSec(city, v, sent), v.islandId && v.islandId !== city.islandId)) * ((v.islandId && v.islandId !== city.islandId) && city.researched?.navigation ? 0.9 : 1));
+    const travelSec = Math.max(6, Math.min(14, landmarkTravelSec(city, sent, computeTravelSec(city, v, sent, { kind: "village" }), v.islandId && v.islandId !== city.islandId)) * ((v.islandId && v.islandId !== city.islandId) && city.researched?.navigation ? 0.9 : 1));
     const mv = {
       id: `mv_vraid_${now}_${randomInt(state, 100, 999)}`,
       kind: "villageRaid",

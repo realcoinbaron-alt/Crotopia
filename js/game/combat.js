@@ -8,7 +8,7 @@ import { UNIT_DEFS } from "./data/units.js";
 import { nextRandom, randomInt } from "./rng.js";
 import { getDistance } from "./world.js";
 
-export function computeTravelSec(origin, target, units) {
+export function computeTravelSec(origin, target, units, options = {}) {
   const dist = Math.max(4, getDistance(origin, target));
   let slowest = 30;
   for (const [id, count] of Object.entries(units || {})) {
@@ -16,7 +16,21 @@ export function computeTravelSec(origin, target, units) {
       slowest = Math.min(slowest, UNIT_DEFS[id].speed || 10);
     }
   }
-  return Math.max(8, Math.min(90, Math.round((dist / Math.max(2, slowest)) * 6)));
+  // Starter training battles stay fast (2-4 minutes) so new players can practice quickly.
+  if (options.kind === "training" || target?.isTrainingOutpost) {
+    return Math.max(90, Math.min(240, Math.round((dist / Math.max(2, slowest)) * 45)));
+  }
+  // Home-island village raids stay quick (8-16s) for active play.
+  if (options.kind === "village") {
+    return Math.max(8, Math.min(16, Math.round((dist / Math.max(2, slowest)) * 6)));
+  }
+  const sameIsland = Boolean(origin?.islandId && target?.islandId && origin.islandId === target.islandId);
+  if (sameIsland) {
+    // Same-island marches take 3-12 minutes
+    return Math.max(180, Math.min(720, Math.round((dist / Math.max(2, slowest)) * 120)));
+  }
+  // Cross-sea island-to-island attacks take 20-90 minutes so Oracle early warning matters!
+  return Math.max(1200, Math.min(5400, Math.round((dist / Math.max(2, slowest)) * 420)));
 }
 
 export function getLandUnitCount(units) {

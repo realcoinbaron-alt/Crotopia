@@ -100,18 +100,18 @@ test("Farming Villages, Combat, Social, and Conquest + Multi-City flow end-to-en
   // Land attack on same-island AI city succeeds and returns with loot
   const atk = applyAction(s, { type: "sendAttack", targetId: "ai_sparta", units: { hoplite: 25 } }, t0);
   assert.equal(atk.ok, true);
-  tickState(s, t0 + 180000);
+  tickState(s, t0 + 900000);
   assert.ok(s.reports.length >= 1);
   assert.equal(s.reports[0].attackerWon, true);
 
   // Colony founding + switching cities
   city.units.colony_ship = 1;
-  const fnd = applyAction(s, { type: "foundCity", spotId: "spot_santorini", name: "Santorini Polis" }, t0 + 180000);
+  const fnd = applyAction(s, { type: "foundCity", spotId: "spot_santorini", name: "Santorini Polis" }, t0 + 900000);
   assert.equal(fnd.ok, true);
-  tickState(s, t0 + 360000);
+  tickState(s, t0 + 900000 + 6000000);
   const cityIds = Object.keys(s.cities);
   assert.equal(cityIds.length, 2);
-  assert.equal(applyAction(s, { type: "switchCity", cityId: cityIds[1] }, t0 + 360000).ok, true);
+  assert.equal(applyAction(s, { type: "switchCity", cityId: cityIds[1] }, t0 + 900000 + 6000000).ok, true);
   assert.equal(getActiveCity(s).name, "Santorini Polis");
   assert.ok(getPopulationStats(getActiveCity(s)).max > 0);
 });
@@ -126,15 +126,15 @@ test("Support movements station troops and Recall returns them safely", () => {
   assert.equal(r1.ok, true);
   assert.equal(city.units.hoplite, 4);
 
-  tickState(s, t0 + 120000);
+  tickState(s, t0 + 900000);
   assert.equal(s.stationedSupport.length, 1);
   const supId = s.stationedSupport[0].id;
 
-  const r2 = applyAction(s, { type: "recallSupport", supportId: supId }, t0 + 120000);
+  const r2 = applyAction(s, { type: "recallSupport", supportId: supId }, t0 + 900000);
   assert.equal(r2.ok, true);
   assert.equal(s.stationedSupport.length, 0);
 
-  tickState(s, t0 + 240000);
+  tickState(s, t0 + 1800000);
   assert.equal(city.units.hoplite, 10);
 });
 

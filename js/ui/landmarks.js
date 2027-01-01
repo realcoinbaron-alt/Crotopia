@@ -61,7 +61,12 @@ export function createLandmarkUI(store, { showToast } = {}) {
     if (l) {
       const def = LANDMARK_DEFS[l.id];
       html += '<p class="lm-note">Level ' + l.level + " / " + LANDMARK_RULES.maxLevel + (l.build ? " · building to Lv." + l.build.targetLevel + " · " + Math.max(0, Math.ceil((l.build.finishesAt - now) / 60000)) + " min left" : "") + "</p>";
+      html += '<div style="font-weight:bold;font-size:12px;margin-top:4px">Current (Lv.' + Math.max(1, l.level) + '):</div>';
       html += '<ul class="lm-eff">' + def.effectLines(Math.max(1, l.level)).map((e) => "<li>" + e + "</li>").join("") + "</ul>";
+      if (l.level < LANDMARK_RULES.maxLevel) {
+        html += '<div style="font-weight:bold;font-size:12px;margin-top:4px;color:#5a4326">Next (Lv.' + (l.level + 1) + '):</div>';
+        html += '<ul class="lm-eff" style="color:#4a371e">' + def.effectLines(l.level + 1).map((e) => "<li>" + e + "</li>").join("") + "</ul>";
+      }
       if (!l.build && l.level < LANDMARK_RULES.maxLevel) {
         const c = getLandmarkCost(l.id, l.level + 1);
         html += '<div class="lm-cost">Upgrade to Lv.' + (l.level + 1) + ": " + costLine(c) + "</div>";
@@ -86,6 +91,7 @@ export function createLandmarkUI(store, { showToast } = {}) {
         const afford = city.resources.wood >= c.wood && city.resources.stone >= c.stone && city.resources.silver >= c.silver;
         html += '<div class="lm-card' + (err && err.includes("already") ? " taken" : "") + '"><div class="lm-title"><span>' + def.icon + " " + def.name + '</span><span class="lm-cat">' + def.category + "</span></div>";
         html += '<ul class="lm-eff">' + def.effectLines(1).map((e) => "<li>" + e + "</li>").join("") + "</ul>";
+        html += '<div style="font-size:11px;color:#6b5028;margin-bottom:4px"><b>At Lv.20:</b> ' + def.effectLines(20).map((e) => e.replace(/ \(up to [^)]+\)/g, "")).join(" · ") + '</div>';
         html += '<div class="lm-cost">' + costLine(c) + "</div>";
         if (pending?.kind === "build" && pending.id === id) {
           html += '<div class="lm-confirm"><strong>Build ' + def.name + ' here?</strong><br>This choice is permanent. You can only change it by demolishing, which returns 50% and locks the plot for 6 hours.<div class="lm-row"><button class="lm-btn" data-lm="build" data-id="' + id + '">Confirm: build ' + def.name + '</button><button class="lm-btn" data-lm="cancel">Cancel</button></div></div>';

@@ -38,11 +38,12 @@ test("landmarks: choose 2 of 8, permanent choice, upgrade, demolish refund", () 
 
 test("landmarks: effects and migration", () => {
   const { s, c } = rich();
+  c.buildings.harbor.level = 10;
   const cap0 = getStorageCap(c);
   const silver0 = getProductionRates(c, 2000).perMin.silver;
   applyAction(s, { type: "buildLandmark", slot: 0, landmarkId: "treasury" }, 2000);
   tickState(s, 2000 + getLandmarkCost("treasury", 1).durationSec * 1000 + 10);
-  assert.equal(getStorageCap(c), cap0 + 1500);
+  assert.equal(getStorageCap(c), Math.round(cap0 * 1.025));
   assert.ok(getProductionRates(c, 2000).perMin.silver > silver0);
   const old = JSON.parse(JSON.stringify(s));
   old.version = 16;
@@ -50,4 +51,23 @@ test("landmarks: effects and migration", () => {
   const m = migrate(old, 5000);
   assert.equal(m.version, 17);
   assert.deepEqual(m.cities[m.activeCityId].landmarks[1], null);
+});
+
+test("landmarks: Lv20 strategic effects and Oracle warning vs cross-sea travel time", async () => {
+  const { computeTravelSec } = await import("../js/game/combat.js");
+  const { oracleWarningMinutes, incomingVisible } = await import("../js/game/landmarks.js");
+  const { s, c } = rich();
+  const distant = Object.values(s.world.aiCities).find((ai) => ai.islandId !== c.islandId);
+  const seaSec = computeTravelSec(c, distant, { hoplite: 10, transport: 1 });
+  assert.ok(seaSec >= 1200 && seaSec <= 5400, "cross-sea attack should be 20-90 min, got " + seaSec + "s");
+
+  // Without Oracle, a 45-min incoming attack is hidden at launch (base warning 15 min)
+  const mv = { kind: "aiAttack", arrivesAt: 1000 + 45 * 60000 };
+  assert.equal(oracleWarningMinutes(c), 15);
+  assert.equal(incomingVisible(mv, c, 1000), false);
+
+  // With Lv20 Oracle (+50m warning -> 65m total), the 45-min attack is revealed immediately
+  c.landmarks[0] = { id: "oracle", level: 20, build: null };
+  assert.equal(oracleWarningMinutes(c), 65);
+  assert.equal(incomingVisible(mv, c, 1000), true);
 });

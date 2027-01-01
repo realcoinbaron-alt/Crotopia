@@ -148,12 +148,13 @@ export function holdFestival(state, city, now, controlsVillage) {
   let touched = 0;
   for (const v of state.world?.villages || []) {
     if (controlsVillage(state, v)) {
-      v.mood = Math.min(100, v.mood + fx.festivalMood);
+      const moodBoost = fx.festivalMood + lvl * (fx.festivalMoodPerLevel || 0);
+      v.mood = Math.min(100, v.mood + moodBoost);
       touched++;
     }
   }
   city.festivalReadyAt = now + fx.festivalCooldownSec * 1000;
-  return { ok: true, villages: touched, mood: fx.festivalMood };
+  return { ok: true, villages: touched, mood: fx.festivalMood + lvl * (fx.festivalMoodPerLevel || 0) };
 }
 
 /** Combat modifiers granted by a defending city's landmarks. */
@@ -179,7 +180,7 @@ export function landmarkTravelSec(city, units, travelSec, isSea) {
 
 /** Oracle: incoming attacks are revealed this many minutes earlier (base window 10 min). */
 export function oracleWarningMinutes(city) {
-  return 10 + landmarkLevel(city, "oracle") * LANDMARK_DEFS.oracle.effects.warningMinutesPerLevel;
+  return 15 + landmarkLevel(city, "oracle") * LANDMARK_DEFS.oracle.effects.warningMinutesPerLevel;
 }
 
 export function incomingVisible(mv, city, now) {

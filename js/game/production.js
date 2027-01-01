@@ -44,9 +44,9 @@ export function getStorageCap(stateOrCity) {
   const farmLvl = city.buildings.farm?.level ?? 1;
   const warehouseLvl = city.buildings.warehouse?.level ?? 0;
   const ceramicsBonus = city.researched?.ceramics ? 1500 : 0;
-  const treasuryBonus = landmarkLevel(city, "treasury") * LANDMARK_DEFS.treasury.effects.storagePerLevel;
+  const treasuryMult = 1 + landmarkLevel(city, "treasury") * LANDMARK_DEFS.treasury.effects.storagePctPerLevel;
   const warehouseCap = warehouseLvl > 0 ? Math.round(1200 * Math.pow(warehouseLvl, 1.52)) : 0;
-  return 1000 + senateLvl * 450 + farmLvl * 180 + warehouseCap + ceramicsBonus + treasuryBonus;
+  return Math.round((1000 + senateLvl * 450 + farmLvl * 180 + warehouseCap + ceramicsBonus) * treasuryMult);
 }
 
 export function getTotalArmyCount(stateOrCity, category = "land") {

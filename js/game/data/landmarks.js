@@ -1,6 +1,7 @@
 /**
  * Pure landmark data table. A city may hold at most 2 landmarks ("choose 2 of 8").
  * Unlocked at Senate level 10. Costs are 5-8x a mid-level normal building; build times are hours.
+ * Effects scale meaningfully from Lv.1 to Lv.20 so each maxed landmark defines city identity.
  */
 
 export const LANDMARK_RULES = {
@@ -33,10 +34,10 @@ export const LANDMARK_DEFS = {
     category: "Culture",
     baseCost: { wood: 34000, stone: 29000, silver: 24000 },
     baseTimeSec: 2 * 3600,
-    effects: { moodRecoveryPerLevel: 0.04, festivalMood: 25, festivalSilver: 600, festivalCooldownSec: 4 * 3600 },
+    effects: { moodRecoveryPerLevel: 0.05, festivalMood: 25, festivalMoodPerLevel: 2, festivalSilver: 600, festivalCooldownSec: 4 * 3600 },
     effectLines: (lvl) => [
-      `+${Math.round(lvl * 4)}% farming village mood recovery`,
-      "Festival action: +" + 25 + " mood to all your villages (600 silver, 4h cooldown)",
+      `+${Math.round(lvl * 5)}% farming village mood recovery (up to +100%)`,
+      `Festival action: +${25 + lvl * 2} mood to all your villages (600 silver, 4h cooldown)`,
     ],
   },
   library: {
@@ -46,8 +47,11 @@ export const LANDMARK_DEFS = {
     category: "Knowledge",
     baseCost: { wood: 32000, stone: 34000, silver: 28000 },
     baseTimeSec: 2.5 * 3600,
-    effects: { researchSpeedPerLevel: 0.03, researchPointsPerLevel: 1 },
-    effectLines: (lvl) => [`+${lvl * 3}% research speed`, `+${lvl} research points`],
+    effects: { researchSpeedPerLevel: 0.02, researchPointsPerLevel: 2 },
+    effectLines: (lvl) => [
+      `+${Math.round(lvl * 2)}% research speed (up to +40%)`,
+      `+${lvl * 2} bonus research points (up to +40 RP)`,
+    ],
   },
   harbor_beacon: {
     id: "harbor_beacon",
@@ -56,11 +60,11 @@ export const LANDMARK_DEFS = {
     category: "Naval",
     baseCost: { wood: 38000, stone: 32000, silver: 28000 },
     baseTimeSec: 3 * 3600,
-    effects: { navalSpeedPerLevel: 0.02, tradeBonusPerLevel: 0.015, shipDefensePerLevel: 0.02 },
+    effects: { navalSpeedPerLevel: 0.015, tradeBonusPerLevel: 0.015, shipDefensePerLevel: 0.015 },
     effectLines: (lvl) => [
-      `+${lvl * 2}% naval travel speed`,
-      `+${(lvl * 1.5).toFixed(1)}% trade return`,
-      `+${lvl * 2}% ship defense`,
+      `+${(lvl * 1.5).toFixed(1).replace(/\.0$/, "")}% naval travel speed (up to +30%)`,
+      `+${(lvl * 1.5).toFixed(1).replace(/\.0$/, "")}% trade return (up to +30%)`,
+      `+${(lvl * 1.5).toFixed(1).replace(/\.0$/, "")}% ship defense (up to +30%)`,
     ],
   },
   bronze_guardian: {
@@ -70,8 +74,11 @@ export const LANDMARK_DEFS = {
     category: "Defense",
     baseCost: { wood: 28000, stone: 42000, silver: 34000 },
     baseTimeSec: 3 * 3600,
-    effects: { defensePerLevel: 0.025, moraleLossReductionPerLevel: 0.02 },
-    effectLines: (lvl) => [`+${(lvl * 2.5).toFixed(1)}% city defense`, `Morale holds: defenders lose ${lvl * 2}% fewer troops when defeated`],
+    effects: { defensePerLevel: 0.015, moraleLossReductionPerLevel: 0.02 },
+    effectLines: (lvl) => [
+      `+${(lvl * 1.5).toFixed(1).replace(/\.0$/, "")}% city defense (up to +30%)`,
+      `Morale holds: defenders lose ${lvl * 2}% fewer troops when defeated (up to 40%)`,
+    ],
   },
   oracle: {
     id: "oracle",
@@ -80,11 +87,11 @@ export const LANDMARK_DEFS = {
     category: "Divine",
     baseCost: { wood: 28000, stone: 30000, silver: 40000 },
     baseTimeSec: 2.5 * 3600,
-    effects: { favorPerLevel: 0.03, spellDiscountPerLevel: 0.015, warningMinutesPerLevel: 1 },
+    effects: { favorPerLevel: 0.02, spellDiscountPerLevel: 0.01, warningMinutesPerLevel: 2.5 },
     effectLines: (lvl) => [
-      `+${lvl * 3}% favor production`,
-      `-${(lvl * 1.5).toFixed(1)}% spell & mythical unit favor cost`,
-      `Reveals incoming attacks ${lvl} min earlier`,
+      `+${Math.round(lvl * 2)}% favor production (up to +40%)`,
+      `-${Math.round(lvl * 1)}% spell & mythical unit favor cost (up to -20%)`,
+      `Reveals incoming attacks ${Math.round(lvl * 2.5)} min earlier (up to +50m)`,
     ],
   },
   war_college: {
@@ -94,8 +101,11 @@ export const LANDMARK_DEFS = {
     category: "Military",
     baseCost: { wood: 36000, stone: 34000, silver: 30000 },
     baseTimeSec: 3 * 3600,
-    effects: { trainSpeedPerLevel: 0.02, militaryResearchPerLevel: 0.03 },
-    effectLines: (lvl) => [`+${lvl * 2}% unit training speed`, `+${lvl * 3}% military research speed`],
+    effects: { trainSpeedPerLevel: 0.015, militaryResearchPerLevel: 0.02 },
+    effectLines: (lvl) => [
+      `+${(lvl * 1.5).toFixed(1).replace(/\.0$/, "")}% unit training speed (up to +30%)`,
+      `+${Math.round(lvl * 2)}% military research speed (up to +40%)`,
+    ],
   },
   treasury: {
     id: "treasury",
@@ -104,11 +114,11 @@ export const LANDMARK_DEFS = {
     category: "Economy",
     baseCost: { wood: 30000, stone: 38000, silver: 32000 },
     baseTimeSec: 2.5 * 3600,
-    effects: { storagePerLevel: 1500, silverPerLevel: 0.03, lootProtectionPerLevel: 0.02 },
+    effects: { storagePctPerLevel: 0.025, silverPerLevel: 0.015, lootProtectionPerLevel: 0.03 },
     effectLines: (lvl) => [
-      `+${(lvl * 1500).toLocaleString("en-US")} storage`,
-      `+${lvl * 3}% silver production`,
-      `${lvl * 2}% of resources protected from looting`,
+      `+${(lvl * 2.5).toFixed(1).replace(/\.0$/, "")}% city storage capacity (up to +50%)`,
+      `+${(lvl * 1.5).toFixed(1).replace(/\.0$/, "")}% silver production (up to +30%)`,
+      `${lvl * 3}% of resources protected from looting (up to 60%)`,
     ],
   },
   monument: {
@@ -118,8 +128,11 @@ export const LANDMARK_DEFS = {
     category: "Prestige",
     baseCost: { wood: 34000, stone: 40000, silver: 38000 },
     baseTimeSec: 3.5 * 3600,
-    effects: { reputationPerLevel: 0.03, allianceProductionPerLevel: 0.005 },
-    effectLines: (lvl) => [`+${lvl * 3}% reputation from battles`, `Alliance members +${(lvl * 0.5).toFixed(1)}% production`],
+    effects: { reputationPerLevel: 0.015, allianceProductionPerLevel: 0.005 },
+    effectLines: (lvl) => [
+      `+${(lvl * 1.5).toFixed(1).replace(/\.0$/, "")}% reputation from battles (up to +30%)`,
+      `+${(lvl * 0.5).toFixed(1).replace(/\.0$/, "")}% resource production across your cities & alliance (up to +10%)`,
+    ],
   },
 };
 

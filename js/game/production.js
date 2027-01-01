@@ -33,6 +33,9 @@ export function getEffectiveLevel(stateOrCity, buildingId) {
   return lvl;
 }
 
+/** Temple production bonus per Temple level (Option A balance). */
+export const TEMPLE_BONUS_PER_LEVEL = 0.04;
+
 export function getStorageCap(stateOrCity) {
   const city = resolveCity(stateOrCity);
   const senateLvl = city.buildings.senate?.level ?? 1;
@@ -92,20 +95,20 @@ export function getProductionRates(stateOrCity, now = Date.now()) {
   const senateLvl = city.buildings.senate?.level ?? 1;
 
   const happyMult = city.activeBuffs?.happiness > now ? 1.5 : 1;
-  const templeMult = (1 + templeLvl * 0.05) * happyMult;
+  const templeMult = (1 + templeLvl * TEMPLE_BONUS_PER_LEVEL) * happyMult;
 
   const baseWood = 6 + senateLvl * 2;
   const baseStone = 5 + senateLvl * 2;
   const baseSilver = 4 + senateLvl * 2;
 
   const woodPerMin =
-    (baseWood + (timberLvl > 0 ? 18 * Math.pow(timberLvl, 1.32) : 0)) * templeMult;
+    (baseWood + (timberLvl > 0 ? 18 * Math.pow(timberLvl, 1.65) : 0)) * templeMult;
   const stonePerMin =
-    (baseStone + (quarryLvl > 0 ? 16 * Math.pow(quarryLvl, 1.32) : 0)) * templeMult;
+    (baseStone + (quarryLvl > 0 ? 16 * Math.pow(quarryLvl, 1.65) : 0)) * templeMult;
   const silverPerMin =
     (baseSilver +
-      (harborLvl > 0 ? 15 * Math.pow(harborLvl, 1.3) : 0) +
-      quarryLvl * 3) *
+      (harborLvl > 0 ? 15 * Math.pow(harborLvl, 1.55) : 0) +
+      3 * Math.pow(quarryLvl, 1.35)) *
     templeMult;
 
   return {
@@ -119,7 +122,7 @@ export function getProductionRates(stateOrCity, now = Date.now()) {
       stone: stonePerMin / 60,
       silver: silverPerMin / 60,
     },
-    templeBonusPct: templeLvl * 5,
+    templeBonusPct: templeLvl * TEMPLE_BONUS_PER_LEVEL * 100,
   };
 }
 

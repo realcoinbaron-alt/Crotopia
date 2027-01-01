@@ -67,11 +67,11 @@ export const BUILDING_DEFS = {
     description:
       "Woodcutters fell Mediterranean pines and cypresses to supply timber for buildings, troops, and ships.",
     baseCost: { wood: 55, stone: 45, silver: 30 },
-    costGrowth: 1.14,
+    costGrowth: 1.075,
     timeGrowth: 1.1,
     basePop: 2,
     baseTimeSec: 8,
-    effectSummary: (lvl) => `+${Math.round(18 * Math.pow(lvl, 1.32))} wood/min`,
+    effectSummary: (lvl) => `+${Math.round(18 * Math.pow(lvl, 1.65))} wood/min`,
   },
   quarry: {
     id: "quarry",
@@ -83,12 +83,12 @@ export const BUILDING_DEFS = {
     description:
       "Stonecutters carve limestone and marble from the mountainside, unearthing silver veins.",
     baseCost: { wood: 65, stone: 40, silver: 35 },
-    costGrowth: 1.14,
+    costGrowth: 1.075,
     timeGrowth: 1.1,
     basePop: 2,
     baseTimeSec: 9,
     effectSummary: (lvl) =>
-      `+${Math.round(16 * Math.pow(lvl, 1.32))} stone/min · +${Math.round(3 * lvl)} silver/min`,
+      `+${Math.round(16 * Math.pow(lvl, 1.65))} stone/min · +${Math.round(3 * Math.pow(lvl, 1.35))} silver/min`,
   },
   harbor: {
     id: "harbor",
@@ -100,12 +100,12 @@ export const BUILDING_DEFS = {
     description:
       "Merchant vessels dock in your cove, generating silver through Aegean maritime trade and building your fleet.",
     baseCost: { wood: 85, stone: 70, silver: 55 },
-    costGrowth: 1.15,
+    costGrowth: 1.07,
     timeGrowth: 1.11,
     basePop: 3,
     baseTimeSec: 11,
     effectSummary: (lvl) =>
-      `+${Math.round(15 * Math.pow(lvl, 1.3))} silver/min · -${Math.min(60, Math.round(Math.max(0, lvl - 1) * 1.5))}% ship time`,
+      `+${Math.round(15 * Math.pow(lvl, 1.55))} silver/min · -${Math.min(60, Math.round(Math.max(0, lvl - 1) * 1.5))}% ship time`,
   },
   farm: {
     id: "farm",
@@ -173,7 +173,7 @@ export const BUILDING_DEFS = {
     timeGrowth: 1.11,
     basePop: 3,
     baseTimeSec: 13,
-    effectSummary: (lvl) => `+${lvl * 5}% resource output`,
+    effectSummary: (lvl) => `+${lvl * 4}% resource output`,
   },
   academy: {
     id: "academy",

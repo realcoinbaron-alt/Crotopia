@@ -262,57 +262,105 @@ function createMiniIslandMesh(isl) {
   return mesh;
 }
 
-function createMapLabelSprite(text, subtext, dotColor = "#e8b942", isIsland = false) {
+function drawLabelCanvas(text, subtext, dotColor, mode) {
   const canvas = document.createElement("canvas");
-  canvas.width = isIsland ? 256 : 320;
-  canvas.height = isIsland ? 54 : 76;
-  const ctx = canvas.getContext("2d");
-
-  if (isIsland) {
+  if (mode === "island") {
+    canvas.width = 256; canvas.height = 50;
+    const ctx = canvas.getContext("2d");
     ctx.fillStyle = "rgba(12, 30, 50, 0.56)";
-    ctx.beginPath();
-    ctx.roundRect(18, 6, 220, 40, 12);
-    ctx.fill();
+    ctx.beginPath(); ctx.roundRect(18, 5, 220, 40, 12); ctx.fill();
     ctx.fillStyle = "#e8dec8";
-    ctx.font = "600 22px -apple-system, BlinkMacSystemFont, Segoe UI, sans-serif";
-    ctx.textAlign = "center";
-    ctx.textBaseline = "middle";
-    ctx.fillText(text, 128, 27);
-  } else {
-    ctx.fillStyle = "rgba(13, 30, 50, 0.88)";
-    ctx.strokeStyle = dotColor;
-    ctx.lineWidth = 4;
-    ctx.beginPath();
-    ctx.roundRect(8, 6, 304, 64, 16);
-    ctx.fill();
-    ctx.stroke();
-
-    // Owner color dot
+    ctx.font = "600 21px -apple-system, BlinkMacSystemFont, Segoe UI, sans-serif";
+    ctx.textAlign = "center"; ctx.textBaseline = "middle";
+    ctx.fillText(text, 128, 26);
+  } else if (mode === "compact") {
+    canvas.width = 224; canvas.height = 48;
+    const ctx = canvas.getContext("2d");
+    ctx.fillStyle = "rgba(13, 30, 50, 0.9)";
+    ctx.strokeStyle = dotColor; ctx.lineWidth = 3.5;
+    ctx.beginPath(); ctx.roundRect(6, 5, 212, 38, 12); ctx.fill(); ctx.stroke();
     ctx.fillStyle = dotColor;
-    ctx.beginPath();
-    ctx.arc(34, 38, 10, 0, Math.PI * 2);
-    ctx.fill();
-
+    ctx.beginPath(); ctx.arc(26, 24, 7, 0, Math.PI * 2); ctx.fill();
     ctx.fillStyle = "#f8f2e4";
-    ctx.font = "bold 23px -apple-system, BlinkMacSystemFont, Segoe UI, sans-serif";
-    ctx.textAlign = "left";
-    ctx.textBaseline = "middle";
-    ctx.fillText(text.slice(0, 16), 54, 28);
-
+    ctx.font = "bold 20px -apple-system, BlinkMacSystemFont, Segoe UI, sans-serif";
+    ctx.textAlign = "left"; ctx.textBaseline = "middle";
+    ctx.fillText(String(text).slice(0, 14), 42, 25);
+  } else {
+    canvas.width = 320; canvas.height = 74;
+    const ctx = canvas.getContext("2d");
+    ctx.fillStyle = "rgba(13, 30, 50, 0.92)";
+    ctx.strokeStyle = dotColor; ctx.lineWidth = 4;
+    ctx.beginPath(); ctx.roundRect(8, 6, 304, 62, 16); ctx.fill(); ctx.stroke();
+    ctx.fillStyle = dotColor;
+    ctx.beginPath(); ctx.arc(32, 37, 9, 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = "#f8f2e4";
+    ctx.font = "bold 22px -apple-system, BlinkMacSystemFont, Segoe UI, sans-serif";
+    ctx.textAlign = "left"; ctx.textBaseline = "middle";
+    ctx.fillText(String(text).slice(0, 17), 50, 27);
     ctx.fillStyle = "#d9c79c";
-    ctx.font = "600 17px -apple-system, BlinkMacSystemFont, Segoe UI, sans-serif";
-    ctx.fillText(subtext, 54, 52);
+    ctx.font = "600 16px -apple-system, BlinkMacSystemFont, Segoe UI, sans-serif";
+    ctx.fillText(String(subtext || "").slice(0, 28), 50, 50);
   }
-
   const tex = new THREE.CanvasTexture(canvas);
   tex.needsUpdate = true;
-  const mat = new THREE.SpriteMaterial({ map: tex, transparent: true, depthTest: false });
+  return tex;
+}
+
+function createMapLabelSprite(text, subtext, dotColor = "#e8b942", isIsland = false, priority = 50) {
+  const fullTex = drawLabelCanvas(text, subtext, dotColor, isIsland ? "island" : "full");
+  const compactTex = isIsland ? fullTex : drawLabelCanvas(text, subtext, dotColor, "compact");
+  const fullScale = isIsland ? [4.8, 0.94] : [5.5, 1.28];
+  const compactScale = isIsland ? [4.8, 0.94] : [3.7, 0.8];
+  const mat = new THREE.SpriteMaterial({ map: fullTex, transparent: true, depthTest: false });
   const sprite = new THREE.Sprite(mat);
-  sprite.userData.baseScale = isIsland ? [5.0, 1.05] : [6.2, 1.48];
-  sprite.scale.set(sprite.userData.baseScale[0], sprite.userData.baseScale[1], 1);
+  sprite.renderOrder = isIsland ? 5 : 12;
+  sprite.userData = {
+    baseScale: fullScale, fullTex, compactTex, fullScale, compactScale,
+    isIsland, priority: isIsland ? 20 : priority, mode: "full",
+  };
+  sprite.scale.set(fullScale[0], fullScale[1], 1);
   return sprite;
 }
 
+function createMoveBadgeSprite(mv, returning) {
+  const canvas = document.createElement("canvas");
+  canvas.width = 112; canvas.height = 112;
+  const ctx = canvas.getContext("2d");
+  const ringColor = returning ? "#ffe3a3"
+    : mv.kind === "support" ? "#4fb3ff"
+    : (mv.kind === "villageTrade" || mv.kind === "villageSupply" || mv.kind === "foundCity" || mv.kind === "villageClaim") ? "#ffd24c"
+    : "#ff5a47";
+  ctx.beginPath(); ctx.arc(56, 56, 48, 0, Math.PI * 2); ctx.fillStyle = "#ffffff"; ctx.fill();
+  ctx.beginPath(); ctx.arc(56, 56, 43, 0, Math.PI * 2); ctx.fillStyle = "#0f2036"; ctx.fill();
+  ctx.lineWidth = 6; ctx.strokeStyle = ringColor;
+  ctx.beginPath(); ctx.arc(56, 56, 38, 0, Math.PI * 2); ctx.stroke();
+  ctx.fillStyle = "#fff9ec"; ctx.strokeStyle = "#fff9ec"; ctx.lineCap = "round"; ctx.lineJoin = "round";
+  if (mv.isSea) {
+    ctx.beginPath(); ctx.moveTo(24, 66); ctx.lineTo(88, 66); ctx.lineTo(78, 78); ctx.lineTo(34, 78); ctx.closePath(); ctx.fill();
+    ctx.lineWidth = 4; ctx.beginPath(); ctx.moveTo(56, 30); ctx.lineTo(56, 66); ctx.stroke();
+    ctx.fillStyle = ringColor; ctx.beginPath(); ctx.moveTo(56, 32); ctx.quadraticCurveTo(78, 46, 56, 60); ctx.closePath(); ctx.fill();
+  } else if (returning) {
+    ctx.beginPath(); ctx.arc(56, 62, 16, 0, Math.PI * 2); ctx.fill(); ctx.fillRect(48, 40, 16, 8);
+    ctx.strokeStyle = ringColor; ctx.lineWidth = 5;
+    ctx.beginPath(); ctx.moveTo(36, 34); ctx.lineTo(70, 34); ctx.moveTo(46, 25); ctx.lineTo(36, 34); ctx.lineTo(46, 43); ctx.stroke();
+  } else if (mv.kind === "support") {
+    ctx.lineWidth = 5; ctx.beginPath(); ctx.arc(56, 56, 20, 0, Math.PI * 2); ctx.stroke();
+    ctx.fillStyle = ringColor; ctx.beginPath(); ctx.moveTo(56, 41); ctx.lineTo(66, 66); ctx.lineTo(56, 60); ctx.lineTo(46, 66); ctx.closePath(); ctx.fill();
+  } else if (mv.kind === "villageTrade" || mv.kind === "villageSupply" || mv.kind === "villageClaim" || mv.kind === "foundCity") {
+    ctx.fillStyle = ringColor; ctx.beginPath(); ctx.ellipse(56, 60, 16, 18, 0, 0, Math.PI * 2); ctx.fill();
+    ctx.fillRect(48, 34, 16, 10); ctx.fillRect(44, 30, 24, 5);
+  } else {
+    ctx.lineWidth = 6; ctx.beginPath(); ctx.moveTo(34, 76); ctx.lineTo(76, 34); ctx.moveTo(78, 76); ctx.lineTo(36, 34); ctx.stroke();
+    ctx.strokeStyle = ringColor; ctx.lineWidth = 5; ctx.beginPath(); ctx.moveTo(33, 64); ctx.lineTo(46, 77); ctx.moveTo(79, 64); ctx.lineTo(66, 77); ctx.stroke();
+  }
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.needsUpdate = true;
+  const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: tex, transparent: true, depthTest: false }));
+  sp.renderOrder = 18;
+  sp.scale.set(2.35, 2.35, 1);
+  sp.userData.isMoveBadge = true;
+  return sp;
+}
 /**
  * Tiny procedural Greek Polis model scaled by city points.
  */
@@ -717,7 +765,10 @@ export function createWorldMapScene() {
     return Math.max(0.5, best);
   }
 
-  function addCityMarker(world, kind, id, x, z, model, labelText, subText, dotColor) {
+  const iconAnchors = [];
+  const KIND_PRIORITY = { playerCity: 100, villageOwned: 76, village: 72, wonder: 66, villageSpot: 56, rivalPlayer: 52, aiCity: 50, colonySpot: 44 };
+
+  function addCityMarker(world, kind, id, x, z, model, labelText, subText, dotColor, priorityOverride = null) {
     const y = getIslandElevationAt(world, x, z);
     model.position.set(x, y + 0.05, z);
     markersGroup.add(model);
@@ -731,9 +782,17 @@ export function createWorldMapScene() {
     markersGroup.add(hit);
     interactiveMeshes.push(hit);
 
+    if (kind === "village") {
+      iconAnchors.push({ x, y: y + 1.35, z, rPx: 21 });
+    }
+
     if (labelText) {
-      const lbl = createMapLabelSprite(labelText, subText, dotColor, false);
-      lbl.position.set(x, y + 2.75, z);
+      const prio = priorityOverride ?? KIND_PRIORITY[kind] ?? 50;
+      const lbl = createMapLabelSprite(labelText, subText, dotColor, false, prio);
+      const baseY = kind === "village" ? y + 3.45 : y + 3.05;
+      lbl.position.set(x, baseY, z);
+      lbl.userData.basePos = { x, y: baseY, z };
+      lbl.userData.kind = kind;
       markersGroup.add(lbl);
       labelSprites.push(lbl);
     }
@@ -871,33 +930,43 @@ export function createWorldMapScene() {
           line.add(dash);
         }
         const icon = mv.isSea ? createMiniShip(new THREE.MeshStandardMaterial({ color })) : createArmyIcon(color);
+        const badge = createMoveBadgeSprite(mv, returning);
         const label = makeMoveLabel(movementTitle(mv));
-        icon.userData = { mv, curve, label };
-        movementsGroup.add(line, icon, label);
+        label.userData.priority = 92;
+        label.userData.baseScale = [3.6, 0.82];
+        label.userData.fullScale = [3.6, 0.82];
+        label.userData.compactScale = [3.1, 0.72];
+        icon.userData = { mv, curve, label, badge };
+        movementsGroup.add(line, icon, badge, label);
       }
     }
 
     for (const obj of movementsGroup.children) {
       if (!obj.userData?.mv) continue;
-      const { mv, curve, label } = obj.userData;
+      const { mv, curve, label, badge } = obj.userData;
       const start = mv.returning ? mv.arrivesAt : mv.departedAt;
       const end = mv.returning ? mv.returnsAt : mv.arrivesAt;
       let t = (now - start) / Math.max(1000, end - start);
       t = THREE.MathUtils.clamp(t, 0, 1);
-      const pos = curve.getPoint(mv.returning ? 1 - t : t);
-      obj.position.set(pos.x, mv.isSea ? 0.45 : 1.15, pos.z);
-      obj.scale.setScalar(1.6);
+      const u = mv.returning ? 1 - t : t;
+      const pos = curve.getPoint(u);
+      const ahead = curve.getPoint(THREE.MathUtils.clamp(u + (mv.returning ? -0.03 : 0.03), 0, 1));
+      obj.position.set(pos.x, pos.y + 0.12, pos.z);
+      obj.rotation.y = Math.atan2(ahead.x - pos.x, ahead.z - pos.z);
+      obj.scale.setScalar(1.45);
+      if (badge) badge.position.set(pos.x, pos.y + 1.35, pos.z);
       if (label) {
         const left = Math.max(0, Math.ceil(((end || now) - now) / 1000));
-        const loot = mv.returning && mv.loot ? ` · loot ${Math.round((mv.loot.wood || 0) + (mv.loot.stone || 0) + (mv.loot.silver || 0))}` : "";
-        const text = `${movementTitle(mv)} ${left}s${loot}`;
+        const loot = mv.returning && mv.loot ? " · loot " + Math.round((mv.loot.wood || 0) + (mv.loot.stone || 0) + (mv.loot.silver || 0)) : "";
+        const text = movementTitle(mv) + " " + left + "s" + loot;
         if (label.userData.text !== text) {
           label.userData.text = text;
           const fresh = makeMoveLabel(text);
           label.material.map = fresh.material.map;
           label.material.needsUpdate = true;
         }
-        label.position.set(pos.x, 3.4, pos.z);
+        label.position.set(pos.x, pos.y + 2.85, pos.z);
+        label.userData.basePos = { x: pos.x, y: pos.y + 2.85, z: pos.z };
       }
     }
 
@@ -947,8 +1016,12 @@ export function createWorldMapScene() {
     for (const child of islandsGroup.children) {
       if (child.userData?.mapKind === "island") interactiveMeshes.push(child);
     }
+    iconAnchors.length = 0;
     labelSprites.length = 0;
-    for (const child of labelsGroup.children) labelSprites.push(child);
+    for (const child of labelsGroup.children) {
+      if (!child.userData.basePos) child.userData.basePos = { x: child.position.x, y: child.position.y, z: child.position.z };
+      labelSprites.push(child);
+    }
 
     // Player-owned cities (Gold)
     for (const city of Object.values(state.cities)) {
@@ -975,18 +1048,14 @@ export function createWorldMapScene() {
     for (const v of world.villages || []) {
       const model = createMiniVillageModel(v.level);
       const badge = createVillageMedallion();
-      badge.position.set(0, 1.55, 0);
+      badge.position.set(0, 1.3, 0);
       model.add(badge);
+      const ownerTag = v.owner === "self" ? "Yours" : v.owner ? (String(v.owner).startsWith("player:") ? String(v.owner).slice(7) : "Held") : "Unowned";
       addCityMarker(
-        world,
-        "village",
-        v.id,
-        v.x,
-        v.z,
-        model,
-        v.name,
-        `Lv.${v.level} · ${v.owner === "self" ? "Yours" : v.owner ? "Held" : "Unowned"} · Mood ${Math.round(v.mood)}%`,
-        "#3ca35b"
+        world, "village", v.id, v.x, v.z, model, v.name,
+        "Lv." + v.level + " · " + ownerTag + " · Mood " + Math.round(v.mood) + "%",
+        v.owner === "self" ? "#3ca35b" : v.owner ? "#d97b38" : "#68b58a",
+        v.owner === "self" ? 76 : 72
       );
     }
 
@@ -1041,13 +1110,96 @@ export function createWorldMapScene() {
     if (ocean) ocean.material.uniforms.uTime.value = elapsedSec;
     if (state) syncMovements(state, Date.now());
 
-    // Scale labels smoothly with camera zoom so they stay crisp without cluttering
-    if (camera) {
-      for (const sp of labelSprites) {
-        const d = camera.position.distanceTo(sp.position);
-        const factor = THREE.MathUtils.clamp(d / 46, 0.65, 1.45);
-        const [bw, bh] = sp.userData.baseScale || [5, 1.2];
-        sp.scale.set(bw * factor, bh * factor, 1);
+    // Priority-ordered screen-space label collision avoidance, HUD clipping & zoom detail
+    if (camera && typeof window !== "undefined") {
+      const vw = window.innerWidth || 390;
+      const vh = window.innerHeight || 844;
+      const tanHalfFov = Math.tan(THREE.MathUtils.degToRad((camera.fov || 46) * 0.5));
+      const tmpV = new THREE.Vector3();
+      const nowPerf = performance.now();
+      if (!update._hudRects || nowPerf - (update._hudAt || 0) > 180) {
+        update._hudAt = nowPerf;
+        const rects = [];
+        for (const sel of ["#hud-bar", "#quest-widget", "#audio-fab", "#bottom-hud", "#movements-panel"]) {
+          const el = document.querySelector(sel);
+          if (!el) continue;
+          const cs = getComputedStyle(el);
+          if (cs.display === "none" || cs.visibility === "hidden") continue;
+          const r = el.getBoundingClientRect();
+          if (r.width > 0 && r.height > 0) rects.push({ left: r.left - 4, top: r.top - 4, right: r.right + 4, bottom: r.bottom + 4 });
+        }
+        update._hudRects = rects;
+      }
+      const placed = [...(update._hudRects || [])];
+      const overlaps = (a, b) => a.left < b.right && a.right > b.left && a.top < b.bottom && a.bottom > b.top;
+      for (const ic of iconAnchors) {
+        tmpV.set(ic.x, ic.y, ic.z).project(camera);
+        if (tmpV.z > 1) continue;
+        const sx = (tmpV.x * 0.5 + 0.5) * vw;
+        const sy = (-tmpV.y * 0.5 + 0.5) * vh;
+        const r = ic.rPx || 20;
+        placed.push({ left: sx - r, top: sy - r, right: sx + r, bottom: sy + r });
+      }
+      for (const obj of movementsGroup.children) {
+        if (obj.userData?.isMoveBadge) {
+          const d = camera.position.distanceTo(obj.position);
+          const sBadge = THREE.MathUtils.clamp(d * 0.068, 1.5, 4.2);
+          obj.scale.set(sBadge, sBadge, 1);
+          tmpV.copy(obj.position).project(camera);
+          if (tmpV.z <= 1) {
+            const sx = (tmpV.x * 0.5 + 0.5) * vw;
+            const sy = (-tmpV.y * 0.5 + 0.5) * vh;
+            placed.push({ left: sx - 20, top: sy - 20, right: sx + 20, bottom: sy + 20 });
+          }
+        }
+      }
+      const allLabels = [...labelSprites];
+      for (const obj of movementsGroup.children) { if (obj.userData?.isMoveLabel) allLabels.push(obj); }
+      const zoomedOut = camera.position.length() > 46;
+      const items = allLabels.map((sp) => {
+        const bp = sp.userData.basePos || { x: sp.position.x, y: sp.position.y, z: sp.position.z };
+        const dist = camera.position.distanceTo(tmpV.set(bp.x, bp.y, bp.z));
+        return { sp, bp, dist, prio: sp.userData.priority ?? 50 };
+      });
+      items.sort((a, b) => b.prio - a.prio || a.dist - b.dist);
+      for (const item of items) {
+        const { sp, bp, dist } = item;
+        const factor = THREE.MathUtils.clamp(dist / 48, 0.58, 1.32);
+        const pxPerUnit = vh / Math.max(1, 2 * dist * tanHalfFov);
+        const tryMode = (mode, yOff) => {
+          const scaleArr = mode === "compact" ? (sp.userData.compactScale || sp.userData.baseScale) : (sp.userData.fullScale || sp.userData.baseScale);
+          const sw = scaleArr[0] * factor;
+          const sh = scaleArr[1] * factor;
+          tmpV.set(bp.x, bp.y + yOff, bp.z).project(camera);
+          if (tmpV.z > 1 || tmpV.z < -1) return null;
+          const sx = (tmpV.x * 0.5 + 0.5) * vw;
+          const sy = (-tmpV.y * 0.5 + 0.5) * vh;
+          const wPx = sw * pxPerUnit;
+          const hPx = sh * pxPerUnit;
+          const rect = { left: sx - wPx * 0.5, top: sy - hPx * 0.5, right: sx + wPx * 0.5, bottom: sy + hPx * 0.5 };
+          if (rect.left < 4 || rect.right > vw - 4 || rect.top < 4 || rect.bottom > vh - 4) return null;
+          for (const pRect of placed) { if (overlaps(rect, pRect)) return null; }
+          return { mode, yOff, sw, sh, rect };
+        };
+        const preferCompact = zoomedOut && !sp.userData.isIsland && !sp.userData.isMoveLabel;
+        const candidates = preferCompact ? [["compact", 0], ["compact", 0.9]]
+          : (sp.userData.compactTex && !sp.userData.isIsland) ? [["full", 0], ["compact", 0], ["full", 0.9], ["compact", 0.9]]
+          : [["full", 0], ["full", 0.9]];
+        let chosen = null;
+        for (const [m, yo] of candidates) { chosen = tryMode(m, yo); if (chosen) break; }
+        if (!chosen) {
+          sp.visible = false;
+        } else {
+          sp.visible = true;
+          sp.position.set(bp.x, bp.y + chosen.yOff, bp.z);
+          sp.scale.set(chosen.sw, chosen.sh, 1);
+          if (sp.userData.fullTex && sp.userData.compactTex && sp.userData.mode !== chosen.mode) {
+            sp.userData.mode = chosen.mode;
+            sp.material.map = chosen.mode === "compact" ? sp.userData.compactTex : sp.userData.fullTex;
+            sp.material.needsUpdate = true;
+          }
+          placed.push({ left: chosen.rect.left - 3, top: chosen.rect.top - 3, right: chosen.rect.right + 3, bottom: chosen.rect.bottom + 3 });
+        }
       }
     }
 

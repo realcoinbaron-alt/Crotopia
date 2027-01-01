@@ -15,7 +15,8 @@ import { applyAction, awardBattleReputation, createInitialState, getActiveCity, 
 import { computeTravelSec, getLandUnitCount, getTransportCapacity, resolveBattle } from "../js/game/combat.js";
 import { UNIT_DEFS } from "../js/game/data/units.js";
 import { getStorageCap } from "../js/game/production.js";
-import { ISLAND_DEFS } from "../js/game/world.js";
+import { ISLAND_DEFS, createInitialWorld } from "../js/game/world.js";
+import { VILLAGE_MAX_LEVEL } from "../js/game/data/villages.js";
 
 const PORT = Number(process.env.PORT || 8080);
 const WORLD_FILE = process.env.CROTOPIA_WORLD_FILE || path.resolve(process.cwd(), "server/world-data.json");
@@ -63,6 +64,100 @@ function saveDb() {
 }
 
 
+function ensureSharedVillages(now = Date.now()) {
+  const fresh = createInitialWorld(now);
+  if (!Array.isArray(db.villages) || db.villages.length === 0) {
+    db.villages = fresh.villages.map((v) => ({
+      ...v,
+      owner: v.owner === "self" ? null : v.owner,
+      upgrade: null,
+    }));
+  } else {
+    const have = new Set(db.villages.map((v) => v.id));
+    for (const v of fresh.villages) {
+      if (!have.has(v.id)) db.villages.push({ ...v, owner: v.owner === "self" ? null : v.owner, upgrade: null });
+    }
+  }
+  if (!Array.isArray(db.villageSpots) || db.villageSpots.length === 0) {
+    db.villageSpots = (fresh.villageSpots || []).map((sp) => ({ ...sp }));
+  } else {
+    const haveSp = new Set(db.villageSpots.map((sp) => sp.id));
+    for (const sp of fresh.villageSpots || []) {
+      if (!haveSp.has(sp.id)) db.villageSpots.push({ ...sp });
+    }
+  }
+  return db.villages;
+}
+
+function tickSharedVillages(now = Date.now()) {
+  ensureSharedVillages(now);
+  let changed = false;
+  for (const v of db.villages) {
+    if (v.upgrade && v.upgrade.arrivesAt <= now) {
+      v.level = Math.min(VILLAGE_MAX_LEVEL, v.upgrade.targetLevel || v.level + 1);
+      const ownerPlayer = v.upgrade.ownerPlayer;
+      v.upgrade = null;
+      if (ownerPlayer && db.players[ownerPlayer]) {
+        db.players[ownerPlayer].stats = db.players[ownerPlayer].stats || {};
+        db.players[ownerPlayer].stats.villageUpgrades = (db.players[ownerPlayer].stats.villageUpgrades || 0) + 1;
+      }
+      changed = true;
+    }
+  }
+  return changed;
+}
+
+function projectSharedVillagesToPlayer(pName, st) {
+  ensureSharedVillages();
+  const cds = st.villageCooldowns || {};
+  st.world.villages = db.villages.map((v) => ({
+    ...v,
+    owner: v.owner === "player:" + pName ? "self" : v.owner,
+    cooldownUntil: cds[v.id] || 0,
+    upgrade: v.upgrade ? { ...v.upgrade } : null,
+  }));
+  st.world.villageSpots = db.villageSpots.map((sp) => ({ ...sp }));
+}
+
+function commitSharedVillagesFromPlayer(pName, st) {
+  ensureSharedVillages();
+  st.villageCooldowns = st.villageCooldowns || {};
+  let changed = false;
+  const byId = new Map(db.villages.map((v) => [v.id, v]));
+  for (const v of st.world.villages || []) {
+    st.villageCooldowns[v.id] = v.cooldownUntil || 0;
+    const normOwner = v.owner === "self" ? "player:" + pName : v.owner;
+    const existing = byId.get(v.id);
+    if (!existing) {
+      const added = { ...v, owner: normOwner, cooldownUntil: 0, upgrade: v.upgrade ? { ...v.upgrade, ownerPlayer: pName } : null };
+      db.villages.push(added);
+      byId.set(added.id, added);
+      changed = true;
+    } else {
+      if (existing.owner !== normOwner) { existing.owner = normOwner; changed = true; }
+      if (existing.level !== v.level) { existing.level = v.level; changed = true; }
+      if (existing.defenders !== v.defenders) { existing.defenders = v.defenders; changed = true; }
+      if (Math.round(existing.mood) !== Math.round(v.mood)) { existing.mood = v.mood; changed = true; }
+      if (!existing.upgrade && v.upgrade) {
+        existing.upgrade = { ...v.upgrade, ownerPlayer: pName };
+        changed = true;
+      } else if (existing.upgrade && !v.upgrade) {
+        existing.upgrade = null;
+        changed = true;
+      }
+    }
+  }
+  const spById = new Map(db.villageSpots.map((sp) => [sp.id, sp]));
+  for (const sp of st.world.villageSpots || []) {
+    const ex = spById.get(sp.id);
+    if (ex && !ex.claimedBy && sp.claimedBy) {
+      ex.claimedBy = sp.claimedBy === "self" ? "player:" + pName : sp.claimedBy;
+      changed = true;
+    }
+  }
+  return changed;
+}
+
 function ensureSharedWonders(now = Date.now()) {
   if (!db.wonders) {
     const starts = Object.values(db.players || {})
@@ -99,6 +194,7 @@ function migrateServerWorld() {
   if (db.wonders?.debug) db.wonders = createInitialWondersState(now);
   db.wondersVersion = 14;
   ensureSharedWonders(now);
+  ensureSharedVillages(now);
 }
 
 function syncAllRankings() {
@@ -113,7 +209,11 @@ function syncAllRankings() {
 
 function tickPlayer(st, now) {
   syncAllRankings();
-  return tickState(st, now);
+  tickSharedVillages(now);
+  if (st.playerName) projectSharedVillagesToPlayer(st.playerName, st);
+  const res = tickState(st, now);
+  if (st.playerName) commitSharedVillagesFromPlayer(st.playerName, st);
+  return res;
 }
 
 function getAlliedWonderIslands(st) {
@@ -180,6 +280,7 @@ function syncSharedIntoPlayerState(pName) {
   st.world.rankings = rankings;
   st.social.alliances = db.alliances;
   st.social.allianceChat = db.chat.slice(-30);
+  projectSharedVillagesToPlayer(pName, st);
 }
 
 function sendSnapshot(pName, extra = {}) {
@@ -461,9 +562,16 @@ function handlePlayerAction(pName, action, now) {
   }
 
   // Standard pure single-city / AI / village action
+  projectSharedVillagesToPlayer(pName, st);
   const result = applyAction(st, action, now);
+  const sharedVillageChanged = result.ok && commitSharedVillagesFromPlayer(pName, st);
   ensureSharedWonders(now);
-  if (result.ok) saveDb();
+  if (result.ok) {
+    saveDb();
+    if (sharedVillageChanged && (action.type === "villageTakeover" || action.type === "foundVillage" || action.type === "villageUpgrade" || action.type === "raidVillage")) {
+      broadcastAllSnapshots();
+    }
+  }
   return result;
 }
 

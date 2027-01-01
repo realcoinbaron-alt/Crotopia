@@ -1025,6 +1025,17 @@ export function applyAction(state, action, now = Date.now()) {
     if ((city.buildings.temple?.level ?? 0) < 1) {
       return { ok: false, error: "Build a Temple first" };
     }
+    if (city.god && city.god !== godId) {
+      if ((city.godSwitchReadyAt || 0) > now) {
+        const mins = Math.ceil((city.godSwitchReadyAt - now) / 60000);
+        return { ok: false, error: `The gods are angered: you can switch again in ${mins} min` };
+      }
+      if (!action.confirm) return { ok: false, needsConfirm: true, error: "Switching patron god loses all favor and locks switching for 12 hours" };
+      city.god = godId;
+      city.favor = 0;
+      city.godSwitchReadyAt = now + 12 * 3600 * 1000;
+      return { ok: true, god: GOD_DEFS[godId], switched: true };
+    }
     if (city.god !== godId) {
       city.god = godId;
       city.favor = 50; // Welcome blessing for choosing a patron god

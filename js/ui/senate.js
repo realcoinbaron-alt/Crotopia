@@ -1922,7 +1922,13 @@ export function createSenateUI(store, { onClose, showToast, onGuideQuest, onSele
     const godBtn = e.target.closest("[data-choose-god]");
     if (godBtn) {
       const godId = godBtn.getAttribute("data-choose-god");
-      const res = store.dispatch({ type: "chooseGod", godId });
+      const cur = getActiveCity(store.getState());
+      let confirm = false;
+      if (cur.god && cur.god !== godId) {
+        confirm = window.confirm(`Switch patron god to ${godId}? You lose all favor, and you cannot switch again for 12 hours. Mythical units of your old god can no longer be recruited.`);
+        if (!confirm) return;
+      }
+      const res = store.dispatch({ type: "chooseGod", godId, confirm });
       if (res.ok) {
         showToast?.(`${res.god.icon} Crotopia now worships ${res.god.name}!`);
         render(store.getState());
